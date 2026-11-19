@@ -907,17 +907,50 @@ def save_library(mod, storage, capture, Q, params, penalty, shared_dir, save_bel
             os.remove(temporary)
 
 
+def _flag(argv, name, default=None):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+
+def harness_library(mod, Q, params, run):
+    """Library written by the harness itself (--save-orblib) during the evaluation."""
+    shape = {key: float(params[key]) for key in ('alpha', 'beta') if params.get(key) is not None}
+    name, path = mod.orblib_key(Q, params['gh'], params['rh'], params['rho0'], **shape)
+    if not run.get('saved'):
+        return dict(skipped='not saved by the harness', name_existing=name if os.path.exists(path) else None)
+    return dict(name=name, dir=os.path.dirname(os.path.abspath(path)), size_mb=run.get('size_mb'),
+                save_s=run.get('save_s'), writer='harness')
+
+
 def build_evaluator(args, state_dir, prefix='qprofile'):
+    """Optional (run_local_pca.py new data scheme): args.harness_args are appended to the harness
+    CLI ('--save-orblib' => the harness saves every library, the driver's save_library is not
+    used); args.int_time is the objective's intTime, checked in every history block."""
+    import functools
     import importlib.util
     import numpy
+    extra = list(getattr(args, 'harness_args', None) or ())
+    int_time = getattr(args, 'int_time', None)
     sys.argv = [rsm.EXP_SCRIPT, '--incl', repr(float(args.incl)), '--suffix', args.suffix,
                 '--orblib-dir', args.orblib_dir, '--no-resume', '--l24']
     if args.n_threads is not None:
         sys.argv += ['--n_threads', str(args.n_threads)]
+    sys.argv += extra
     spec = importlib.util.spec_from_file_location('orblib_exp', rsm.EXP_SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     sys.modules['orblib_exp'] = mod
     spec.loader.exec_module(mod)
+    harness_saves = '--save-orblib' in extra
+    sky_plane = _flag(extra, '--data-sym', 'legacy') != 'legacy'
+    if extra:
+        wanted = dict(DATA_SYM=_flag(extra, '--data-sym', 'legacy'), SAVE_ORBLIB=harness_saves, POT_TAG='_l24n184')
+        if '--velocity-errors' in extra:
+            wanted['VELOCITY_ERRORS'] = _flag(extra, '--velocity-errors')
+        differ = {k: getattr(mod, k, None) for k, v in wanted.items() if getattr(mod, k, None) != v}
+        if differ:
+            raise ConfigError(f'harness did not load with {" ".join(extra)}: {differ}')
+    if int_time is not None:
+        mod.halo_IC_lib_weights_pca_fixed = functools.partial(mod.halo_IC_lib_weights_pca_fixed,
+                                                              intTime=float(int_time))
     import orblib_storage as storage
     store = storage.Store(mod.ORBLIB_DIR, int(os.environ.get('ORBLIB_RESERVE_BYTES', '2000000000')),
                           save_slots=int(os.environ.get('ORBLIB_SAVE_SLOTS', '2')))
@@ -941,10 +974,20 @@ def build_evaluator(args, state_dir, prefix='qprofile'):
             except Exception as error:
                 traceback.print_exc()
                 return classify_protocol_error(error)
+            if int_time is not None:
+                recorded = ((rsm.parse_last_block(history, mod.hostname_proc) or {}).get('orbitlib') or {}).get('intTime')
+                if recorded != float(int_time):
+                    return dict(status='failed', error=f'history block records intTime={recorded!r}, '
+                                                       f'requested {float(int_time)!r}')
             result = dict(status='ok', penalty=run['penalty'], upsilon=run['upsilon'],
                           wall_s=run['wall_s'], orbit_s=run['orbit_s'])
-            result['library'] = save_library(mod, storage, capture, Q, params, run['penalty'],
-                                             args.shared_orblib, args.save_below, args.min_free_gb)
+            if harness_saves:
+                result['library'] = harness_library(mod, Q, params, run)
+            elif sky_plane:
+                result['library'] = dict(skipped='sky-plane mode: the driver capture holds unfolded matrices')
+            else:
+                result['library'] = save_library(mod, storage, capture, Q, params, run['penalty'],
+                                                 args.shared_orblib, args.save_below, args.min_free_gb)
             return result
         except storage.StorageStop as error:
             raise StopRun(error.reason)

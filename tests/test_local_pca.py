@@ -956,3 +956,174 @@ def test_fit_alpha_self_test_and_dry_run(tmp_path):
     for extra in (['--prior-states', str(tmp_path)], ['--pca-components', '5']):
         bad = subprocess.run(argv + extra, capture_output=True, text=True, env=env)
         assert bad.returncode == 2, bad.stdout
+
+
+# --------------------------------------------------------------------------
+# New data scheme (--data-sym ... --int-time --save-all-libraries --weight-temp --control-report)
+# --------------------------------------------------------------------------
+SCHEME_ARGS = ('--data-sym', 'bi', '--model-sym', 'a', '--target-gamma', 'zero', '--n-apertures', '25',
+               '--rings', 'quantile', '--velocity-errors', 'mixture', '--int-time', '200', '--save-all-libraries')
+CONTROL_P, CONTROL_UPS = 25.123456789012345, 0.5612345678901234
+
+
+def control_report(tmp_path, **override):
+    report = dict(ic_seed=42, subsample_seed=20261001, int_time=200, geom_hash='abcd1234',
+                  points=dict(compact=dict(params=dict(Q=0.96, gh=0.0, rh=27.0, rho0=26.0),
+                                           fits=dict(mixture=dict(penalty=CONTROL_P, upsilon=CONTROL_UPS),
+                                                     none=dict(penalty=22.5, upsilon=0.6)),
+                                           library=str(tmp_path / 'reference.npz'))))
+    report.update(override)
+    path = tmp_path / 'report_pair.json'
+    path.write_text(json.dumps(report))
+    return path
+
+
+def scheme_config(tmp_path, extra=(), text=ALPHA_INITIAL_TEXT, control=True):
+    more = list(SCHEME_ARGS) + (['--control-report', str(control_report(tmp_path)), '--control-point', 'compact']
+                                if control else []) + list(extra)
+    return alpha_config(tmp_path, text=text, extra=('--budget', '30', '--n-sobol', '8', *more))
+
+
+def test_scheme_options_are_stored_and_absent_by_default(tmp_path):
+    config = scheme_config(tmp_path, extra=('--weight-temp', '0.3'))
+    scheme = config['scheme']
+    assert scheme['harness_args'] == ['--data-sym', 'bi', '--model-sym', 'a', '--target-gamma', 'zero',
+                                      '--n-apertures', '25', '--rings', 'quantile', '--velocity-errors', 'mixture',
+                                      '--save-orblib']
+    assert scheme['int_time'] == 200.0 and scheme['save_all'] and scheme['velocity_errors'] == 'mixture'
+    assert config['weight_temp'] == 0.3
+    assert config['control']['penalty'] == CONTROL_P and config['control']['mode'] == 'mixture'
+    assert config['control']['geom_hash'] == 'abcd1234' and config['control']['point'] == 'compact'
+    plain = alpha_config(tmp_path)
+    assert not {'scheme', 'control'} & set(plain) and plain['weight_temp'] == lp.DEFAULTS['weight_temp']
+    implicit = alpha_config(tmp_path, extra=('--data-sym', 'bi', '--model-sym', 'a'))['scheme']
+    assert implicit['velocity_errors'] == 'mixture' and implicit['int_time'] == 100.0 and not implicit['save_all']
+
+
+@pytest.mark.parametrize('extra, message', [
+    (('--data-sym', 'bi'), 'needs --model-sym'),
+    (('--rings', 'quantile'), 'need --data-sym'),
+    (('--velocity-errors', 'mixture'), 'mixture needs'),
+    (('--int-time', '-1'), 'positive'),
+    (('--save-all-libraries', '--shared-orblib', 'x'), '--shared-orblib'),
+    (('--data-sym', 'bi', '--model-sym', 'a', '--shared-orblib', 'x'), '--shared-orblib'),
+    (('--weight-temp', '0'), 'positive'),
+    (('--control-point', 'compact'), 'needs --control-report'),
+])
+def test_scheme_refusals(tmp_path, extra, message):
+    with pytest.raises(lp.ConfigError, match=message):
+        alpha_config(tmp_path, extra=extra)
+
+
+@pytest.mark.parametrize('change, message', [
+    (dict(int_time=100), 'int_time'), (dict(ic_seed=7), 'ic_seed'), (dict(subsample_seed=1), 'subsample_seed'),
+    (dict(points={}), 'no .mixture. fit'), ('params', 'differs from the control parameters'),
+])
+def test_control_report_must_match_the_first_initial_point(tmp_path, change, message):
+    if change == 'params':
+        text = ALPHA_INITIAL_TEXT.replace('0.96 0 27 26 2\n', '0.96 0 27 26.5 2\n', 1)
+        control_report(tmp_path)
+        with pytest.raises(lp.ConfigError, match=message):
+            scheme_config(tmp_path, text=text)
+        return
+    path = control_report(tmp_path, **change)
+    args = lp.parse_args(['--dry-run', '--fit-alpha', '--box', ALPHA_BOX_SPEC, *SCHEME_ARGS,
+                          '--control-report', str(path), '--control-point', 'compact'])
+    with pytest.raises(lp.ConfigError, match=message):
+        lp.read_control(args, lp.scheme_options(args), [dict(Q=0.96, gh=0.0, rh=27.0, rho0=26.0, alpha=2.0)])
+    with pytest.raises(lp.ConfigError, match='needs --initial-points'):
+        lp.read_control(args, lp.scheme_options(args), [])
+
+
+class ControlRecorder(AlphaRecorder):
+    def __init__(self, penalty=CONTROL_P, upsilon=CONTROL_UPS, **kw):
+        super().__init__(**kw)
+        self.first = (penalty, upsilon)
+
+    def __call__(self, Q, params, seed, meta):
+        result = super().__call__(Q, params, seed, meta)
+        if len(self.calls) == 1:
+            result.update(penalty=self.first[0], upsilon=self.first[1])
+        result['library'] = dict(name=f"lib{len(self.calls)}.npz", dir='/libs')
+        return result
+
+
+@pytest.mark.parametrize('first, ic, problem', [
+    ((CONTROL_P, CONTROL_UPS), True, None),
+    ((CONTROL_P, CONTROL_UPS + 5e-13), True, None),
+    ((CONTROL_P + 1e-12, CONTROL_UPS), True, 'penalty'),
+    ((CONTROL_P, CONTROL_UPS + 1e-9), True, 'Upsilon'),
+    ((CONTROL_P, CONTROL_UPS), 'ICs differ', 'ICs'),
+])
+def test_control_evaluation_passes_or_stops_the_run(tmp_path, first, ic, problem):
+    config = scheme_config(tmp_path)
+    recorder, checks = ControlRecorder(*first), []
+
+    def ic_check(record, control):
+        checks.append(record['library']['name'])
+        return ic
+
+    run = search(tmp_path, config=config, evaluator=recorder, ic_check=ic_check)
+    run.open(resume=False)
+    if problem is None:
+        run.run()
+        assert run.state['control']['status'] == 'ok' and len(recorder.calls) == 30 and checks == ['lib1.npz']
+        assert lp.summarize(run.state)['control']['status'] == 'ok'
+        return
+    with pytest.raises(lp.RunFailed, match='control failed: ' + problem):
+        run.run()
+    assert len(recorder.calls) == 1 and run.state['control']['status'] == 'failed'
+    again = search(tmp_path, config=config, evaluator=ControlRecorder(), ic_check=ic_check)
+    again.open(resume=True)
+    with pytest.raises(lp.RunFailed, match='control failed'):
+        again.run()                                      # the recorded first evaluation is re-checked, not redone
+    assert len(again.new_records()) == 1
+    assert 'control compact: failed' in lp.format_summary(lp.summarize(again.state))
+
+
+def test_library_ic_identical_compares_the_saved_and_reference_libraries(tmp_path):
+    ic = numpy.arange(12.0).reshape(2, 6)
+    numpy.savez(tmp_path / 'reference.npz', ic=ic)
+    numpy.savez(tmp_path / 'same.npz', ic=ic.copy())
+    numpy.savez(tmp_path / 'other.npz', ic=ic + 1e-15 * (ic == 11))
+    control = dict(library=str(tmp_path / 'reference.npz'))
+    record = lambda name: dict(library=dict(name=name, dir=str(tmp_path)))
+    assert lp.library_ic_identical(record('same.npz'), control) is True
+    assert 'ICs differ' in lp.library_ic_identical(record('other.npz'), control)
+    assert 'unreadable' in lp.library_ic_identical(record('missing.npz'), control)
+    assert 'no saved library' in lp.library_ic_identical(dict(library=dict(skipped='x')), control)
+    assert lp.library_ic_identical(record('same.npz'), dict(library=None)) is None
+
+
+def test_weight_temp_enters_the_basis_and_the_identity(tmp_path):
+    records = _records()
+    narrow, wide = (lp.fit_basis(records, make_config(weight_temp=t), 0) for t in (0.1, 0.3))
+    assert narrow['mean'] != wide['mean']
+    config = make_config(budget=2, n_sobol=2)
+    first = search(tmp_path, config=config)
+    first.open(resume=False)
+    first.run()
+    with pytest.raises(lp.ConfigError, match='weight_temp'):
+        search(tmp_path, config=dict(config, weight_temp=0.3)).open(resume=True)
+    with pytest.raises(lp.ConfigError, match='scheme'):
+        search(tmp_path, config=dict(config, scheme=dict(int_time=200.0))).open(resume=True)
+
+
+def test_scheme_dry_run_and_required_arguments(tmp_path):
+    path = tmp_path / 'initial.txt'
+    path.write_text('0.96 0 27 26 2\n')
+    report = control_report(tmp_path)
+    env = dict(os.environ, PYTHONPATH='')
+    argv = [sys.executable, '-S', str(DRIVER), '--dry-run', '--fit-alpha', '--box', ALPHA_BOX_SPEC,
+            '--initial-points', str(path), '--n-sobol', '16', '--budget', '60', *SCHEME_ARGS, '--weight-temp', '0.3',
+            '--control-report', str(report), '--control-point', 'compact']
+    result = subprocess.run(argv, capture_output=True, text=True, env=env)
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert '1 initial + 16 Sobol + 43 TuRBO' in out and 'PCA weights exp(-(P - Pmin)/0.3)' in out
+    assert 'harness --data-sym bi --model-sym a' in out and '--save-orblib; intTime 200 Tcirc' in out
+    assert 'every evaluation, written by the harness' in out and f'P={CONTROL_P!r}' in out and 'geom abcd1234' in out
+    run_argv = ['--box', ALPHA_BOX_SPEC, '--fit-alpha', '--state-dir', 's', '--suffix', 'x', '--orblib-dir', 'o']
+    assert lp.parse_args(run_argv + ['--save-all-libraries']).shared_orblib is None
+    with pytest.raises(SystemExit):
+        lp.parse_args(run_argv)

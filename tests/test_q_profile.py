@@ -717,3 +717,82 @@ def test_save_library_skips_without_writing(tmp_path, case, expected):
     info = rqp.save_library(mod, storage, capture, Q, params, penalty, str(shared), 3.5, min_free)
     assert info['skipped'] == expected
     assert not list(shared.glob('*.npz')) and not list(shared.glob('*.tmp'))
+
+
+FAKE_HARNESS = '''
+import os, sys
+ARGV = list(sys.argv)
+def _opt(name, default=None):
+    return ARGV[ARGV.index(name) + 1] if name in ARGV else default
+DATA_SYM = _opt('--data-sym', 'legacy')
+VELOCITY_ERRORS = _opt('--velocity-errors', 'none' if DATA_SYM == 'legacy' else 'mixture')
+SAVE_ORBLIB = '--save-orblib' in ARGV and not os.environ.get('FAKE_NO_SAVE')
+POT_TAG = '_l24n184'
+ORBLIB_DIR = _opt('--orblib-dir')
+hostname_proc = 'host_exp_p0'
+agama = object()
+def orblib_key(Q, gh, rh, rho0, alpha=None, beta=None):
+    name = f'lib_{Q}_{gh}_{rh}_{rho0}_{alpha}.npz'
+    return name, os.path.join(ORBLIB_DIR, name)
+def halo_IC_lib_weights_pca_fixed(*args, intTime=100., **kwargs):
+    return intTime
+'''
+
+
+def _fake_evaluator(tmp_path, monkeypatch, recorded=None, **options):
+    script = tmp_path / 'fake_harness.py'
+    script.write_text(FAKE_HARNESS)
+    monkeypatch.setattr(rqp.rsm, 'EXP_SCRIPT', str(script))
+    monkeypatch.setattr(sys, 'argv', ['pytest'])
+    monkeypatch.setitem(sys.modules, 'orblib_exp', None)
+    calls = []
+
+    def run_protocol(mod, name, params, files, seed, rng, ic_seed=None):
+        calls.append(mod.halo_IC_lib_weights_pca_fixed())
+        return dict(penalty=25.5, upsilon=0.55, wall_s=1.0, orbit_s=1.0, saved=mod.SAVE_ORBLIB, size_mb=645.0,
+                    save_s=30.0)
+
+    monkeypatch.setattr(rqp.rsm, 'run_protocol', run_protocol)
+    monkeypatch.setattr(rqp.rsm, 'parse_last_block',
+                        lambda path, server: dict(orbitlib=dict(intTime=calls[-1] if recorded is None else recorded)))
+    monkeypatch.setattr(rqp, 'save_library', lambda *a: dict(name='driver-saved'))
+    args = SimpleNamespace(incl=90.0, suffix='t', orblib_dir=str(tmp_path / 'store'), n_threads=8,
+                           subsample_seed=20261001, shared_orblib=str(tmp_path / 'shared'), save_below=3.5,
+                           min_free_gb=0, **options)
+    evaluate, mod, _ = rqp.build_evaluator(args, str(tmp_path), prefix='localpca_alpha')
+    return evaluate, mod, calls
+
+
+META = dict(id=0, branch=None, kind='initial')
+PARAMS = dict(gh=0.01, rh=3.0, rho0=80.0, alpha=2.0)
+
+
+def test_build_evaluator_legacy_argv_and_saving_unchanged(tmp_path, monkeypatch):
+    evaluate, mod, calls = _fake_evaluator(tmp_path, monkeypatch)
+    assert mod.ARGV[1:] == ['--incl', '90.0', '--suffix', 't', '--orblib-dir', str(tmp_path / 'store'),
+                            '--no-resume', '--l24', '--n_threads', '8']
+    result = evaluate(0.3, dict(PARAMS), 42, META)
+    assert result['status'] == 'ok' and result['library'] == dict(name='driver-saved') and calls == [100.0]
+
+
+def test_build_evaluator_passes_the_scheme_int_time_and_records_harness_libraries(tmp_path, monkeypatch):
+    extra = ['--data-sym', 'bi', '--model-sym', 'a', '--velocity-errors', 'mixture', '--save-orblib']
+    evaluate, mod, calls = _fake_evaluator(tmp_path, monkeypatch, harness_args=extra, int_time=200.0)
+    assert mod.ARGV[-len(extra):] == extra and mod.ARGV.index('--l24') < mod.ARGV.index('--data-sym')
+    result = evaluate(0.3, dict(PARAMS), 42, META)
+    name = mod.orblib_key(0.3, 0.01, 3.0, 80.0, alpha=2.0)[0]
+    assert calls == [200.0] and result['status'] == 'ok'
+    assert result['library'] == dict(name=name, dir=str(tmp_path / 'store'), size_mb=645.0, save_s=30.0,
+                                     writer='harness')
+
+
+def test_build_evaluator_refuses_wrong_int_time_unsaved_sky_plane_and_a_mismatched_harness(tmp_path, monkeypatch):
+    evaluate, _, _ = _fake_evaluator(tmp_path, monkeypatch, harness_args=['--save-orblib'], int_time=200.0,
+                                     recorded=100.0)
+    result = evaluate(0.3, dict(PARAMS), 42, META)
+    assert result['status'] == 'failed' and 'intTime=100.0' in result['error']
+    evaluate, _, _ = _fake_evaluator(tmp_path, monkeypatch, harness_args=['--data-sym', 'bi', '--model-sym', 'a'])
+    assert 'unfolded' in evaluate(0.3, dict(PARAMS), 42, META)['library']['skipped']
+    monkeypatch.setenv('FAKE_NO_SAVE', '1')
+    with pytest.raises(rqp.ConfigError, match='SAVE_ORBLIB'):
+        _fake_evaluator(tmp_path, monkeypatch, harness_args=['--data-sym', 'bi', '--model-sym', 'a', '--save-orblib'])

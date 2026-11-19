@@ -21,6 +21,13 @@ pinned at the best point of every refit, so GP/TuRBO work in a 4D plane through 
 No prior states (they are alpha=2 four-parameter evaluations); history localpca_alpha_*;
 orbit-library names and metadata carry alpha.
 
+New data scheme (--data-sym/--model-sym/--n-apertures/--rings/--r-max/--velocity-errors,
+--int-time, --save-all-libraries, --weight-temp; DECISIONS 2026-11-19, diagnostic): the flags go
+to the harness import of the shared evaluator, the objective runs at --int-time (checked in every
+history block), the harness itself writes the (folded) library of every evaluation into
+--orblib-dir. --control-report R --control-point P: initial point 0 must reproduce P's fit of R
+(penalty exactly, Upsilon, ICs, GEOM_HASH), otherwise the run stops.
+
 Schedule: --n-sobol scrambled Sobol points in the box, then TuRBO steps until
 --budget new evaluations. Rows go to localpca_* history files that no pool glob
 reads; orbit libraries with penalty <= --save-below (Q != 1) are saved into the
@@ -84,6 +91,14 @@ ALPHA_BOUNDS = (0.5, 3.0)
 ALPHA_PREFIX = 'localpca_alpha'
 ALPHA_COMPONENTS = 4
 ALPHA_DEFAULTS = dict(min_alpha_loading=0.05, min_variance_frac=1e-12)
+
+# New data scheme (handoff of 2026-11-18, DECISIONS 2026-11-19): harness data/geometry/scoring
+# flags passed through by the shared evaluator, the objective's intTime, every orbit library
+# written by the harness itself (folded matrix, dsym_code, intTime), optional seed-42 control.
+HARNESS_FLAGS = ('data_sym', 'model_sym', 'target_gamma', 'n_apertures', 'rings', 'r_max', 'velocity_errors')
+HARNESS_INT_TIME = 100.0      # objective default (Tcirc)
+CONTROL_ALPHA = 2.0           # CONTRACT alphah: a control report without alpha was computed with it
+CONTROL_UPSILON_TOL = 1e-12   # Upsilon of a run comes from the history row, the control's from memory
 
 
 # --------------------------------------------------------------------------
@@ -301,6 +316,84 @@ def alpha_options(args):
     return dict(ALPHA_DEFAULTS, fit_alpha=True, pca_components=components)
 
 
+def scheme_options(args):
+    """Config entry `scheme` of the new data scheme ({} without any of its options, so old
+    states stay resumable). In the sky-plane modes the driver's own library capture holds the
+    unfolded matrices: libraries come only from the harness (--save-all-libraries)."""
+    flags = {k: getattr(args, k, None) for k in HARNESS_FLAGS}
+    flags = {k: v for k, v in flags.items() if v is not None}
+    int_time = getattr(args, 'int_time', None)
+    save_all = bool(getattr(args, 'save_all_libraries', False))
+    if not flags and int_time is None and not save_all:
+        return {}
+    data_sym = flags.get('data_sym', 'legacy')
+    if data_sym != 'legacy' and 'model_sym' not in flags:
+        raise ConfigError(f'--data-sym {data_sym} needs --model-sym t|a|n')
+    if data_sym == 'legacy' and any(k in flags for k in ('model_sym', 'n_apertures', 'rings', 'r_max')):
+        raise ConfigError('--model-sym/--n-apertures/--rings/--r-max need --data-sym none|point|bi')
+    if data_sym == 'legacy' and flags.get('velocity_errors') == 'mixture':
+        raise ConfigError('--velocity-errors mixture needs --data-sym none|point|bi')
+    if int_time is not None and not (math.isfinite(int_time) and int_time > 0):
+        raise ConfigError('--int-time must be a positive number of Tcirc')
+    if (save_all or data_sym != 'legacy') and getattr(args, 'shared_orblib', None) is not None:
+        raise ConfigError('--shared-orblib: with --save-all-libraries or --data-sym none|point|bi the harness '
+                          'writes the libraries into --orblib-dir (the driver capture holds unfolded matrices)')
+    harness = []
+    for k in HARNESS_FLAGS:
+        if k in flags:
+            harness += ['--' + k.replace('_', '-'), str(flags[k])]
+    if save_all:
+        harness.append('--save-orblib')
+    return dict(flags, int_time=HARNESS_INT_TIME if int_time is None else float(int_time), save_all=save_all,
+                velocity_errors=flags.get('velocity_errors', 'none' if data_sym == 'legacy' else 'mixture'),
+                harness_args=harness)
+
+
+def read_control(args, scheme, initial):
+    """Seed-42 control of initial point 0 from a report_pair.json-like report: its point
+    `--control-point` must have the same coordinates (alpha 2.0 if the report has none), IC
+    seed, subsample seed and intTime; the first evaluation must reproduce its fit."""
+    path = getattr(args, 'control_report', None)
+    if path is None:
+        if getattr(args, 'control_point', None) is not None:
+            raise ConfigError('--control-point needs --control-report')
+        return None
+    point = getattr(args, 'control_point', None)
+    if point is None:
+        raise ConfigError('--control-report needs --control-point NAME')
+    if not initial:
+        raise ConfigError('--control-report needs --initial-points (initial point 0 is the control)')
+    try:
+        with open(path, 'rb') as stream:
+            raw = stream.read()
+        report = json.loads(raw)
+    except (OSError, ValueError) as error:
+        raise ConfigError(f'{path}: unreadable control report ({error})')
+    mode = (scheme or {}).get('velocity_errors', 'none')
+    entry = (report.get('points') or {}).get(point)
+    fit = ((entry or {}).get('fits') or {}).get(mode)
+    if not fit or entry.get('params') is None:
+        raise ConfigError(f'{path}: no {mode!r} fit of point {point!r}')
+    problems = []
+    if report.get('ic_seed') != DEFAULTS['opt_seed']:
+        problems.append(f"ic_seed {report.get('ic_seed')!r} != {DEFAULTS['opt_seed']}")
+    if report.get('subsample_seed') != args.subsample_seed:
+        problems.append(f"subsample_seed {report.get('subsample_seed')!r} != {args.subsample_seed}")
+    int_time = (scheme or {}).get('int_time', HARNESS_INT_TIME)
+    if not isinstance(report.get('int_time'), (int, float)) or float(report['int_time']) != int_time:
+        problems.append(f"int_time {report.get('int_time')!r} != {int_time:g}")
+    params = dict(entry['params'])
+    if ALPHA in initial[0]:
+        params.setdefault(ALPHA, CONTROL_ALPHA)
+    if set(params) != set(initial[0]) or any(float(params[k]) != initial[0][k] for k in initial[0]):
+        problems.append(f'initial point 0 {initial[0]} differs from the control parameters {params}')
+    if problems:
+        raise ConfigError(f'{path}: control report does not match: ' + '; '.join(problems))
+    return dict(file=os.path.abspath(path), sha256=hashlib.sha256(raw).hexdigest(), point=point, mode=mode,
+                penalty=float(fit['penalty']), upsilon=float(fit['upsilon']), geom_hash=report.get('geom_hash'),
+                library=entry.get('library'))
+
+
 def build_config(args, bounds):
     options = alpha_options(args)
     if options and args.prior_states:
@@ -317,6 +410,17 @@ def build_config(args, bounds):
     initial, initial_source = read_initial_points(args.initial_points, box, bounds, priors)
     if len(initial) + args.n_sobol > budget:
         raise ConfigError('initial points + --n-sobol must not exceed --budget')
+    scheme = scheme_options(args)
+    control = read_control(args, scheme, initial)
+    if scheme:
+        options['scheme'] = scheme
+    if control:
+        options['control'] = control
+    weight_temp = getattr(args, 'weight_temp', None)
+    if weight_temp is not None:
+        if not (math.isfinite(weight_temp) and weight_temp > 0):
+            raise ConfigError('--weight-temp must be positive')
+        options['weight_temp'] = float(weight_temp)
     return dict(DEFAULTS, incl=float(args.incl), pot='l24', box=box, bounds={k: list(v) for k, v in bounds.items()},
                 budget=budget, n_sobol=args.n_sobol, sobol_seed=args.sobol_seed, subsample_seed=args.subsample_seed,
                 priors=priors, prior_skipped=skipped, prior_outside=outside, prior_context=context,
@@ -562,12 +666,31 @@ def self_test(box, proposer=propose_bo, n=30, seed=1, options=None):
     return ok, (None if u is None else clip_to_box(from_x(x_from_u(u, basis)), box))
 
 
+def library_ic_identical(record, control):
+    """True if the library saved by the control evaluation has the ICs of the control's
+    reference library; otherwise a description. None when the report names no library."""
+    import numpy
+    if not control.get('library'):
+        return None
+    library = record.get('library') or {}
+    if not library.get('name') or not library.get('dir'):
+        return f"no saved library ({library.get('skipped')})"
+    paths = (os.path.join(library['dir'], library['name']), control['library'])
+    try:
+        mine, reference = (numpy.asarray(numpy.load(p)['ic']) for p in paths)
+    except (OSError, KeyError, ValueError) as error:
+        return f'unreadable ICs ({error})'
+    if mine.shape != reference.shape:
+        return f'IC shapes {mine.shape} != {reference.shape}'
+    return True if numpy.array_equal(mine, reference) else f'ICs differ (max |d| {float(numpy.abs(mine - reference).max())})'
+
+
 # --------------------------------------------------------------------------
 # Search driver (back-ends injected: tests run it without AGAMA/torch)
 # --------------------------------------------------------------------------
 class Search:
     def __init__(self, config, state_dir, evaluator, proposer=propose_bo, sobol=sobol_points, log=print,
-                 max_failures=5):
+                 max_failures=5, ic_check=library_ic_identical):
         self.cfg = config
         self.state_dir = state_dir
         self.path = os.path.join(state_dir, STATE_NAME)
@@ -575,6 +698,7 @@ class Search:
         self.evaluator = evaluator
         self.proposer = proposer
         self.sobol = sobol
+        self.ic_check = ic_check
         self.log = log
         self.max_failures = max_failures
         self.failures = 0
@@ -670,7 +794,34 @@ class Search:
         return record
 
     # ---- schedule --------------------------------------------------------
+    def check_control(self):
+        """Initial point 0 must reproduce the control report (penalty exactly, Upsilon to
+        CONTROL_UPSILON_TOL, identical ICs); otherwise the run stops with the state kept."""
+        control = self.cfg.get('control')
+        if not control or (self.state.get('control') or {}).get('status') == 'ok':
+            return
+        record = next((r for r in self.state['evaluations']
+                       if r['kind'] == 'initial' and r.get('initial_index') == 0), None)
+        if record is None:
+            return
+        problems = []
+        if record['status'] != 'ok' or record['penalty'] != control['penalty']:
+            problems.append(f"penalty {record['penalty']!r} ({record['status']}) != {control['penalty']!r}")
+        if record['upsilon'] is None or abs(record['upsilon'] - control['upsilon']) > CONTROL_UPSILON_TOL:
+            problems.append(f"Upsilon {record['upsilon']!r} != {control['upsilon']!r}")
+        ic = self.ic_check(record, control) if record['status'] == 'ok' else None
+        if ic is not None and ic is not True:
+            problems.append(f'ICs: {ic}')
+        self.state['control'] = dict(status='failed' if problems else 'ok', record_id=record['id'],
+                                     ic_identical=ic, problems=problems, checked=rqp.now())
+        self.save()
+        self.log(f"[localpca] control {control['point']} ({control['mode']}): "
+                 + ('; '.join(problems) if problems else f"ok, P={record['penalty']!r}, ICs {ic}"))
+        if problems:
+            raise RunFailed('control failed: ' + '; '.join(problems))
+
     def run(self):
+        self.check_control()
         self.initial_stage()
         self.sobol_stage()
         while len(self.new_records()) < self.cfg['budget']:
@@ -690,6 +841,8 @@ class Search:
             if any(r['kind'] == 'initial' and r.get('initial_index') == j for r in self.state['evaluations']):
                 continue
             self._record(self.evaluate(params, 'initial', extra=dict(initial_index=j)))
+            if j == 0:
+                self.check_control()
 
     def sobol_stage(self):
         lo, hi = box_x(self.cfg['box'])
@@ -833,6 +986,12 @@ def summarize(state):
         alphas = [r['params'][ALPHA] for r in new if r['status'] == 'ok']
         extra['alpha_explored'] = dict(n=len(alphas), min=min(alphas, default=None), max=max(alphas, default=None))
         extra['pca'] = f"{cfg['pca_components']} of {len(free_names(cfg['box']))} components"
+    if cfg.get('scheme'):
+        extra['scheme'] = {k: v for k, v in cfg['scheme'].items() if k != 'harness_args'}
+        extra['weight_temp'] = cfg['weight_temp']
+    if cfg.get('control'):
+        extra['control'] = dict(state.get('control') or dict(status='pending'), point=cfg['control']['point'],
+                                penalty=cfg['control']['penalty'], upsilon=cfg['control']['upsilon'])
     return dict(status=state.get('status'), updated=state.get('updated'), opt_seed=cfg['opt_seed'], box=cfg['box'],
                 fixed=fixed_params(cfg['box']), budget=cfg['budget'], n_new=len(new), n_priors=len(evaluations) - len(new),
                 evaluation_kinds={k: sum(r['kind'] == k for r in new) for k in ('initial', 'sobol', 'bo')},
@@ -898,6 +1057,13 @@ def format_summary(summary):
         a = summary['alpha_explored']
         lines.append(f"  free alpha ({summary['pca']}): ok new evaluations {a['n']}, alpha range "
                      f"{a['min']}..{a['max']}")
+    if 'scheme' in summary:
+        lines.append('  scheme: ' + ' '.join(f'{k}={v}' for k, v in summary['scheme'].items())
+                     + f" weight_temp={summary['weight_temp']}")
+    if 'control' in summary:
+        c = summary['control']
+        lines.append(f"  control {c['point']}: {c['status']} (P={c['penalty']!r}, Upsilon={c['upsilon']!r}, "
+                     f"ICs {c.get('ic_identical')})" + (f": {'; '.join(c['problems'])}" if c.get('problems') else ''))
     lines.append('  top: ' + '; '.join(f"{t['penalty']:.4f}@Q={t['params']['Q']:.4g}" for t in summary['top']))
     lines.append(f"  note: {summary['note']}")
     return '\n'.join(lines) + '\n'
@@ -926,6 +1092,20 @@ def format_dry_run(config):
         lines.append(f"  free alpha in [{ALPHA_BOUNDS[0]:g}, {ALPHA_BOUNDS[1]:g}] (Hayashi et al. 2020, 2023): "
                      f"{len(free_names(config['box'])) - config['pca_components']} dropped component pinned at the "
                      f"best point of every refit; alpha=2 priors not imported; history {ALPHA_PREFIX}_*")
+    scheme = config.get('scheme')
+    if scheme:
+        lines.append(f"  scheme: harness {' '.join(scheme['harness_args']) or '(legacy flags)'}; intTime "
+                     f"{scheme['int_time']:g} Tcirc; velocity errors {scheme['velocity_errors']}; libraries: "
+                     + ('every evaluation, written by the harness into --orblib-dir' if scheme['save_all'] else
+                        'none (sky-plane: no driver save)' if scheme.get('data_sym', 'legacy') != 'legacy' else
+                        'driver --save-below'))
+    if scheme or config['weight_temp'] != DEFAULTS['weight_temp']:
+        lines.append(f"  PCA weights exp(-(P - Pmin)/{config['weight_temp']:g})")
+    control = config.get('control')
+    if control:
+        lines.append(f"  control: initial 0 must reproduce {control['point']} ({control['mode']}) "
+                     f"P={control['penalty']!r} Upsilon={control['upsilon']!r} geom {control['geom_hash']} "
+                     f"({control['file']}, sha256 {control['sha256'][:12]}; IC library {control['library']})")
     lines.append(f"  prior states: {len(config['prior_sources'])} "
                  f"({', '.join(s['name'] for s in config['prior_sources']) or '-'})")
     if priors:
@@ -984,6 +1164,24 @@ def parse_args(argv=None):
     parser.add_argument('--sobol-seed', type=int, default=DEFAULTS['sobol_seed'])
     parser.add_argument('--subsample-seed', type=int, default=DEFAULTS['subsample_seed'])
     parser.add_argument('--max-failures', type=int, default=5)
+    scheme = parser.add_argument_group('new data scheme (passed to the harness; default: legacy, unchanged)')
+    scheme.add_argument('--data-sym', choices=('legacy', 'none', 'point', 'bi'), default=None)
+    scheme.add_argument('--model-sym', choices=('t', 'a', 'n'), default=None)
+    scheme.add_argument('--target-gamma', choices=('posang', 'zero'), default=None)
+    scheme.add_argument('--n-apertures', type=int, default=None)
+    scheme.add_argument('--rings', choices=('greedy', 'quantile'), default=None)
+    scheme.add_argument('--r-max', default=None)
+    scheme.add_argument('--velocity-errors', choices=('none', 'mixture'), default=None)
+    scheme.add_argument('--int-time', type=float, default=None,
+                        help=f'Objective intTime in Tcirc (default {HARNESS_INT_TIME:g}); checked in every history block')
+    scheme.add_argument('--save-all-libraries', action='store_true',
+                        help='Harness --save-orblib: the library of every evaluation into --orblib-dir '
+                             '(no --shared-orblib/--save-below)')
+    scheme.add_argument('--weight-temp', type=float, default=None,
+                        help=f"PCA weights exp(-(P - Pmin)/T) (default {DEFAULTS['weight_temp']:g})")
+    scheme.add_argument('--control-report', default=None,
+                        help='report_pair.json: initial point 0 must reproduce its fit (P exact, Upsilon, ICs)')
+    scheme.add_argument('--control-point', default=None, help='Point of --control-report (e.g. compact)')
     parser.add_argument('--dry-run', action='store_true', help='Print the plan (standard library only)')
     parser.add_argument('--self-test', action='store_true',
                         help='Check the constrained BoTorch proposal on a synthetic objective (no AGAMA)')
@@ -993,8 +1191,11 @@ def parse_args(argv=None):
     if args.summarize is None:
         if not args.box:
             parser.error('--box is required')
-        if not (args.dry_run or args.self_test) and not (args.state_dir and args.suffix and args.orblib_dir and args.shared_orblib):
-            parser.error('--state-dir, --suffix, --orblib-dir and --shared-orblib are required')
+        harness_saves = args.save_all_libraries or args.data_sym not in (None, 'legacy')
+        if not (args.dry_run or args.self_test) and not (args.state_dir and args.suffix and args.orblib_dir
+                                                         and (args.shared_orblib or harness_saves)):
+            parser.error('--state-dir, --suffix, --orblib-dir and --shared-orblib are required '
+                         '(--shared-orblib not with --save-all-libraries or --data-sym none|point|bi)')
     return args
 
 
@@ -1031,12 +1232,21 @@ def main(argv=None):
     stop_marker = os.path.join(args.orblib_dir, '.storage', 'STOP')
     if os.path.exists(stop_marker):
         os.remove(stop_marker)
-    evaluate, mod, _ = rqp.build_evaluator(args, args.state_dir, prefix=prefix_of(config))
+    if config.get('scheme'):
+        args.harness_args = config['scheme']['harness_args']
+    try:
+        evaluate, mod, _ = rqp.build_evaluator(args, args.state_dir, prefix=prefix_of(config))
+    except ConfigError as error:
+        print(f'ERROR: {error}', file=sys.stderr)
+        return 2
     live = dict(exp_id=mod.EXP_ID, geom_hash=mod.GEOM_HASH, evaluation_context=mod.EVALUATION_CONTEXT,
                 harness_sha256=harness_sha256)
     try:
         if config.get('fit_alpha') and tuple(getattr(mod, 'ALPHA_FIT_BOUNDS', ())) != ALPHA_BOUNDS:
             raise ConfigError(f"harness ALPHA_FIT_BOUNDS {getattr(mod, 'ALPHA_FIT_BOUNDS', None)} != {ALPHA_BOUNDS}")
+        control = config.get('control')
+        if control and control['geom_hash'] != mod.GEOM_HASH:
+            raise ConfigError(f"control report geom_hash {control['geom_hash']} != harness GEOM_HASH {mod.GEOM_HASH}")
         check_prior_context(config, live)
     except ConfigError as error:
         print(f'ERROR: {error}', file=sys.stderr)
