@@ -33,6 +33,7 @@ import signal
 import time
 import zipfile
 from orblib_storage import Store, StorageStop, LibraryBusy, HashingWriter, atomic_bytes
+from losvd_velocity_errors import kernels_for, VelocityResponse
 
 # BoTorch / GPyTorch
 from botorch.models import SingleTaskGP
@@ -72,11 +73,43 @@ parser.add_argument('--init-from-pa468', dest='seed_from_pa468',
 parser.add_argument('--no-double', action='store_true',
                     help='ОТКЛЮЧИТЬ удвоение данных (X,Y,vl)->(-X,-Y,-vl). '
                          'По умолчанию удвоение включено (как в проде).')
-parser.add_argument('--n-bin', dest='n_bin', type=int, default=250,
-                    help='Число звёзд на апертуру (разбиение). По умолчанию 250.')
-parser.add_argument('--gh-id', dest='gh_id', type=int, default=0,
-                    help='Реализация возмущения GH-коэффициентов в пределах ошибок. '
-                         '0 = номинал (пока реализован только 0).')
+parser.add_argument('--n-bin', dest='n_bin', type=int, default=None,
+                    help='Число звёзд на апертуру (разбиение). По умолчанию 250 (legacy); в режимах '
+                         '--data-sym none/point/bi по умолчанию подбирается по --n-apertures.')
+parser.add_argument('--gh-id', dest='gh_id', type=int, default=0, choices=(0, 1, 2, 3, 4),
+                    help='Определение наблюдательных GH-ограничений (Q34/Q35): '
+                         '0 = номинал (данные бинирует модельный Target symmetry=t, '
+                         'шум дубля независим); 1 = Target данных symmetry=n, шум дубля '
+                         '= минус шум оригинала, модельные Target t (библиотеки gh_id=0 '
+                         'пригодны); 2 = как 1, но и модельные Target n (свои матрицы, '
+                         'без --save/--reuse/--stream-orblib); 3 = как 0, но с парным '
+                         'шумом дубля (только Q35; библиотеки gh_id=0 пригодны); 4 = данные как 3, '
+                         'модельные Target a (свои матрицы, без --save/--reuse/--stream-orblib).')
+parser.add_argument('--data-sym', dest='data_sym', default='legacy',
+                    choices=('legacy', 'none', 'point', 'bi'),
+                    help='Симметризация наблюдений (DECISIONS 2026-11-15). legacy = удвоение + Target '
+                         'данных по gh_id (как в проде). none/point/bi — свёртка звёзд в картинной '
+                         'плоскости (u,w,v) -> none: без изменений; point: (|u|, sgn(u)w, sgn(u)v); '
+                         'bi: (|u|,|w|, sgn(u)v); Target данных symmetry=n, gamma=0, каждая звезда '
+                         'один раз, апертура = объединение зеркальных многоугольников.')
+parser.add_argument('--model-sym', dest='model_sym', default=None, choices=('t', 'a', 'n'),
+                    help='symmetry модельных Target (обязателен при --data-sym none/point/bi; '
+                         'в legacy задаётся gh_id).')
+parser.add_argument('--target-gamma', dest='target_gamma', default=None, choices=('posang', 'zero'),
+                    help='gamma LOSVD Target: posang = posang-90 (legacy, апертуры повёрнуты на 47.7° '
+                         'от осей галактики, Q38), zero = апертуры по осям. По умолчанию posang '
+                         'в legacy и zero (обязательно) в новых режимах.')
+parser.add_argument('--n-apertures', dest='n_apertures', type=int, default=25,
+                    help='Новые режимы без --n-bin: n_bin подбирается так, чтобы апертур было '
+                         'столько (по умолчанию 25).')
+parser.add_argument('--rings', dest='rings', default='greedy', choices=('greedy', 'quantile'),
+                    help='Новые режимы: радиальные кольца секторов. greedy = по n_bin звёзд от центра, '
+                         'остаток < n_bin/2 сливается с последним кольцом (по умолчанию); quantile = '
+                         'k = round(W_сектора/n_bin) колец равного веса по квантилям, n_bin подбирается '
+                         'по --n-apertures с наименьшим разбросом весов апертур.')
+parser.add_argument('--r-max', dest='r_max', default=None,
+                    help='Новые режимы: отсечка звёзд по эллиптическому радиусу, кпк (по умолчанию '
+                         '2.1, как в legacy); none = без отсечки.')
 parser.add_argument('--ser-id', dest='ser_id', type=int, default=0,
                     help='Реализация возмущения параметров Серсика в пределах ошибок. '
                          '0 = номинал (пока реализован только 0).')
@@ -104,6 +137,8 @@ parser.add_argument('--pot-ngrid', dest='pot_ngrid', type=int, default=23,
                     help='Число радиальных узлов gridSizeR мультипольного потенциала (по умолчанию 23).')
 parser.add_argument('--l24', action='store_true',
                     help='Уточнённый мультипольный потенциал N=184, lmax=24 (эквивалентно --pot-lmax=24 --pot-ngrid=184).')
+parser.add_argument('--velocity-errors', choices=('none', 'mixture'),
+                    help='model LOSVD response after velocity scaling (sky-plane: mixture, legacy: none)')
 args = parser.parse_args()
 Q1 = args.Q1
 OFFLINE = args.offline
@@ -116,6 +151,34 @@ if Q1 and args.no_double:
     parser.error('--Q1 требует удвоения d1; уберите --no-double')
 if OFFLINE and args.stream_orblib:
     parser.error('--offline несовместим с --stream-orblib (доставка библиотек требует rclone)')
+DATA_SYM = args.data_sym
+VELOCITY_ERRORS = args.velocity_errors or ('none' if DATA_SYM == 'legacy' else 'mixture')
+if DATA_SYM == 'legacy' and VELOCITY_ERRORS != 'none':
+    parser.error('--velocity-errors mixture requires sky-plane apertures')
+SCORE_TAG = '_vemix1' if VELOCITY_ERRORS == 'mixture' else ''
+TARGET_GAMMA = args.target_gamma or ('posang' if DATA_SYM == 'legacy' else 'zero')
+if DATA_SYM == 'legacy':
+    if args.model_sym is not None:
+        parser.error('--model-sym только с --data-sym none/point/bi (в legacy модель задаёт --gh-id)')
+else:
+    if args.model_sym is None:
+        parser.error(f'--data-sym {DATA_SYM} требует --model-sym t/a/n')
+    if args.gh_id != 0 or args.no_double or Q1 or TARGET_GAMMA != 'zero':
+        parser.error(f'--data-sym {DATA_SYM}: без --gh-id/--no-double/--Q1, --target-gamma только zero')
+    if args.n_bin is None and args.n_apertures < 2:
+        parser.error('--n-apertures >= 2')
+if DATA_SYM == 'legacy' and (args.rings != 'greedy' or args.r_max is not None):
+    parser.error('--rings/--r-max только с --data-sym none/point/bi (legacy: greedy, r_max=2.1)')
+try:
+    MAX_R = 2.1 if args.r_max is None else (float('inf') if args.r_max.lower() == 'none' else float(args.r_max))
+except ValueError:
+    parser.error(f'--r-max: число (кпк) или none, получено {args.r_max!r}')
+if not MAX_R > 0:
+    parser.error('--r-max > 0')
+RINGS = args.rings
+if args.gh_id in (2, 4) and (args.save_orblib or args.reuse_orblib or args.stream_orblib):
+    parser.error('--gh-id 2/4 меняют модельные матрицы, а метаданные .npz не хранят их symmetry: '
+                 'запуск только без --save-orblib/--reuse-orblib/--stream-orblib')
 
 if args.n_threads is not None:
     # Ограничиваем OpenMP ДО импорта agama
@@ -131,9 +194,12 @@ _hostname_env = os.environ.get('HOSTNAME_SUFFIX', socket.gethostname())
 _proc = args.suffix if args.suffix is not None else 'p0'
 
 # --- Параметры эксперимента (отличают НЕсравнимые между собой прогоны) ---
-DOUBLE      = not args.no_double     # True = удвоение (X,Y,vl)->(-X,-Y,-vl), как в проде
-N_BIN       = args.n_bin             # звёзд на апертуру (разбиение)
-GH_ID       = args.gh_id             # 0 = номинальные GH; >0 = реализация возмущения (future)
+DOUBLE      = not args.no_double and args.data_sym == 'legacy'  # удвоение (X,Y,vl)->(-X,-Y,-vl), как в проде
+N_BIN       = args.n_bin if args.n_bin is not None else (250 if DATA_SYM == 'legacy' else None)
+#              None = подбирается по N_APERTURES после чтения данных (новые режимы)
+N_APERTURES = args.n_apertures if (DATA_SYM != 'legacy' and N_BIN is None) else None
+NB_TAG      = f"nb{N_BIN}" if N_APERTURES is None else f"nbA{N_APERTURES}"
+GH_ID       = args.gh_id             # определение наблюдательных GH (см. GH_VARIANTS)
 SER_ID      = args.ser_id            # 0 = номинальный Серсик; >0 = реализация возмущения (future)
 SAVE_ORBLIB = args.save_orblib       # сохранять библиотеку орбит для каждой модели
 ORBLIB_DIR  = args.orblib_dir
@@ -141,14 +207,35 @@ REUSE_ORBLIB = args.reuse_orblib     # lookup сохранённых библи�
 orblib_counter = 0                   # сквозной счётчик сохранённых библиотек орбит
 orblib_archived_rebuilds = 0         # архивирована, но локально нет → пересчёт без сохранения
 
-# Пункты 3-4 (возмущение GH / Серсика) — задел для дальнейшей доработки.
+# Пункт 4 (возмущение Серсика) — задел для дальнейшей доработки.
 # Пока реализован только номинал (id=0); запуск с id>0 дал бы результат,
 # ИДЕНТИЧНЫЙ номиналу, но под другим тегом — это ввело бы в заблуждение.
-if GH_ID != 0 or SER_ID != 0:
+if SER_ID != 0:
     raise NotImplementedError(
-        "Возмущение GH (gh_id>0) и Серсика (ser_id>0) ещё не реализовано. "
-        "Идентификатор их резервирует для дальнейшей доработки. "
-        "Сейчас запускайте только с gh_id=0 и ser_id=0.")
+        "Возмущение Серсика (ser_id>0) ещё не реализовано. "
+        "Идентификатор его резервирует для дальнейшей доработки. "
+        "Сейчас запускайте только с ser_id=0.")
+# gh_id -> (symmetry Target данных, symmetry модельных Target, парный шум дубля).
+# gh_id=1/2/3/4 — диагностика Q34/Q35/Q36 (DECISIONS 2026-11-12/13), не одобренное определение.
+GH_VARIANTS = {0: ('t', 't', False), 1: ('n', 't', True), 2: ('n', 'n', True), 3: ('t', 't', True),
+               4: ('t', 'a', True)}
+DATA_SYMMETRY, MODEL_SYMMETRY, PAIRED_BOOT = GH_VARIANTS[GH_ID]
+if DATA_SYM != 'legacy':
+    DATA_SYMMETRY, MODEL_SYMMETRY, PAIRED_BOOT = 'n', args.model_sym, True
+# Метка определения данных/модели в именах истории и ключах библиотек ('' = как раньше).
+DSYM_TAG = (f'_ds{DATA_SYM}v1_ms{MODEL_SYMMETRY}' if DATA_SYM != 'legacy' else
+            ('_tg0' if TARGET_GAMMA == 'zero' else ''))
+# Кольца по квантилям и нештатная отсечка — только метки поверх (по умолчанию имена прежние).
+if RINGS == 'quantile':
+    DSYM_TAG += '_rq'
+if MAX_R != 2.1:
+    DSYM_TAG += '_rmaxnone' if MAX_R == float('inf') else f'_rmax{MAX_R:g}'
+psf2 = 0.01 if DATA_SYM == 'legacy' else 0.0  # kpc; preserve the historical control
+if DATA_SYM != 'legacy':
+    DSYM_TAG += f'_psf{psf2:g}'
+# Числовой код того же определения для метаданных .npz (пишется только при DSYM_TAG).
+DSYM_CODE = (100 * ('legacy', 'none', 'point', 'bi').index(DATA_SYM)
+             + 10 * ('t', 'a', 'n').index(MODEL_SYMMETRY) + 10 + int(TARGET_GAMMA == 'zero'))
 
 if SAVE_ORBLIB or REUSE_ORBLIB:
     os.makedirs(ORBLIB_DIR, exist_ok=True)
@@ -165,12 +252,17 @@ def orblib_key(Q, gh, rh, rho0, alpha=None, beta=None):
     alpha задаётся только в экспериментальном режиме свободной alpha
     (run_local_pca.py --fit-alpha): тогда она входит в хэш с маркером схемы,
     и даже alpha=2 не совпадает с прежними ключами. Явная beta профиля по rh
-    имеет отдельный маркер; без явных alpha/beta ключ прежний."""
+    имеет отдельный маркер; без явных alpha/beta ключ прежний. Модельные
+    Target с symmetry != 't' (gh_id=2/4) дают другие матрицы — свой маркер."""
     _pkey  = f"{Q:.6g}_{gh:.6g}_{rh:.6g}_{rho0:.6g}"
     if alpha is not None:
         _pkey += f"_alpha-v1_{float(alpha)!r}"
     if beta is not None:
         _pkey += f"_beta-v1_{float(beta)!r}"
+    if globals().get('MODEL_SYMMETRY', 't') != 't':
+        _pkey += f"_msym-v1_{MODEL_SYMMETRY}"
+    if globals().get('DSYM_TAG', ''):
+        _pkey += f"_dsym-v1{DSYM_TAG}"
     _phash = hashlib.md5(_pkey.encode()).hexdigest()[:10]
     _pot_tag = '' if abs(float(Q) - 1.0) <= 1e-12 else globals().get('POT_TAG', '')
     name = (f"orblib_i{incl:.1f}_d{int(DOUBLE)}_nb{N_BIN}"
@@ -180,8 +272,8 @@ def orblib_key(Q, gh, rh, rho0, alpha=None, beta=None):
 # Идентификатор эксперимента: кодирует (1) удвоение, (2) число звёзд/апертуру,
 # (3) реализацию GH, (4) реализацию Серсика. incl остаётся столбцом данных и
 # фильтруется в коде (как в проде), в имя файла не входит.
-_BASE_HISTORY_ID = f"d{int(DOUBLE)}_nb{N_BIN}_gh{GH_ID}_ser{SER_ID}"
-HISTORY_ID = f"d{int(DOUBLE)}_nb{N_BIN}_gh{GH_ID}{POT_TAG}_ser{SER_ID}"
+_BASE_HISTORY_ID = f"d{int(DOUBLE)}_{NB_TAG}_gh{GH_ID}{DSYM_TAG}{SCORE_TAG}_ser{SER_ID}"
+HISTORY_ID = f"d{int(DOUBLE)}_{NB_TAG}_gh{GH_ID}{DSYM_TAG}{SCORE_TAG}{POT_TAG}_ser{SER_ID}"
 EXP_ID = f"{'Q1' if Q1 else ''}{HISTORY_ID}"
 if Q1 and DOUBLE:
     history_ids = list(dict.fromkeys([_BASE_HISTORY_ID, f"Q1{_BASE_HISTORY_ID}",
@@ -197,7 +289,8 @@ else:
 hostname_proc = f"{_hostname_env}_{EXP_ID}_{_proc}"
 
 print(f"Идентификатор процесса: {hostname_proc}")
-print(f"Эксперимент: double={DOUBLE}, n_bin={N_BIN}, gh_id={GH_ID}, "
+print(f"Эксперимент: double={DOUBLE}, n_bin={N_BIN}, gh_id={GH_ID}, data_sym={DATA_SYM}, "
+      f"model_sym={MODEL_SYMMETRY}, target_gamma={TARGET_GAMMA}, rings={RINGS}, r_max={MAX_R:g}, psf={psf2:g}, "
       f"ser_id={SER_ID}, pot=l{POT_LMAX}n{POT_NGRID}, save_orblib={SAVE_ORBLIB}, "
       f"Q={'1 (fixed)' if Q1 else 'free'}")
 
@@ -518,9 +611,204 @@ P21[:,5] = P21[:,5]/vscale
 P21[:,6] = P21[:,6]/vscale
 P21=P21[numpy.where(P21[:,9]>0)[0],:]
 
+# --- Симметризация наблюдений в картинной плоскости (--data-sym none/point/bi) ---
+# u = x (большая ось изображения), w = y_ (малая), v = vl - v_sys. Допустимые симметрии
+# спроецированной LOSVD (DECISIONS 2026-11-15): точечная (u,w,v)->(-u,-w,-v) у любой центрально
+# симметричной модели; у аксиальной z-симметричной равновесной модели ещё (-u,w,-v) и (u,-w,v)
+# при любом наклонении. Звёзды не копируются: апертура задаётся в области свёртки и
+# представлена объединением своих зеркальных образов; LOSVD образа с обращённой скоростью
+# (sv=-1) переворачивается по оси v. Так данные и модель сворачиваются одним оператором.
+FOLD_IMAGES = {   # (знак u, знак w, знак v) зеркальных образов базовой апертуры
+    'none':  ((1, 1, 1),),
+    'point': ((1, 1, 1), (-1, -1, -1)),
+    'bi':    ((1, 1, 1), (-1, 1, -1), (1, -1, 1), (-1, -1, -1)),
+}
+# Секторы по эллиптическому углу t = atan2(w/q_ap, u) в области свёртки; [1] — вдоль большой
+# оси, [3] — вдоль малой (ими задаётся шаг сетки, как в legacy). none = 8 секторов legacy.
+FOLD_SECTORS = {
+    'none':  tuple(((i - 1.5) * numpy.pi / 4, (i - 0.5) * numpy.pi / 4) for i in range(1, 9)),
+    'point': ((-numpy.pi / 8, numpy.pi / 8), (numpy.pi / 8, 3 * numpy.pi / 8),
+              (3 * numpy.pi / 8, numpy.pi / 2), (-numpy.pi / 2, -3 * numpy.pi / 8),
+              (-3 * numpy.pi / 8, -numpy.pi / 8)),
+    'bi':    ((0.0, numpy.pi / 8), (numpy.pi / 8, 3 * numpy.pi / 8), (3 * numpy.pi / 8, numpy.pi / 2)),
+}
+
+
+def fold_stars(uw, mode):
+    """Свёрнутые координаты звёзд и знак скорости: point (|u|, sgn(u)w), bi (|u|,|w|); sgn(0)=+1."""
+    u, w = numpy.asarray(uw, dtype=float).T
+    su = numpy.where(u < 0, -1.0, 1.0)
+    if mode == 'none':
+        return numpy.column_stack((u, w)), numpy.ones_like(u)
+    if mode == 'point':
+        return numpy.column_stack((su * u, su * w)), su
+    if mode == 'bi':
+        return numpy.column_stack((numpy.abs(u), numpy.abs(w))), su
+    raise ValueError(f'unknown data symmetry {mode!r}')
+
+
+def sector_index(uw_folded, mode, q_ap):
+    """Номер сектора FOLD_SECTORS[mode] для свёрнутых координат. Секторы примыкают друг к другу и
+    покрывают область свёртки; угол сводится в неё (none: период 2pi), края — по ближайшему."""
+    u, w = numpy.asarray(uw_folded, dtype=float).T
+    sectors = FOLD_SECTORS[mode]
+    order = sorted(range(len(sectors)), key=lambda k: sectors[k][0])
+    lower = numpy.array([sectors[k][0] for k in order])
+    t = numpy.arctan2(w / q_ap, u)
+    if mode == 'none':
+        t = numpy.mod(t - lower[0], 2 * numpy.pi) + lower[0]
+    position = numpy.clip(numpy.searchsorted(lower, t, side='right') - 1, 0, len(order) - 1)
+    return numpy.asarray(order)[position]
+
+
+def quantile_ring_counts(sector_weights, n_bin, n_apertures=None):
+    """Число колец секторов для rings=quantile: k = round(W/n_bin) или, при заданном n_apertures,
+    n_apertures-1 колец, распределённых пропорционально W методом наибольших остатков (k >= 1)."""
+    w = numpy.asarray(sector_weights, dtype=float)
+    if n_apertures is None:
+        return numpy.maximum(1, numpy.round(w / n_bin)).astype(int)
+    total = int(n_apertures) - 1
+    if total < len(w):
+        raise RuntimeError(f'n_apertures={n_apertures}: меньше одного кольца на сектор ({len(w)} секторов)')
+    quota = total * w / w.sum()
+    k = numpy.maximum(1, numpy.floor(quota)).astype(int)
+    while k.sum() < total:
+        k[numpy.argmax(quota - k)] += 1
+    while k.sum() > total:
+        k[numpy.argmin(numpy.where(k > 1, quota - k, numpy.inf))] -= 1
+    return k
+
+
+def partition_folded(uw, prob, mode, n_bin, q_ap, max_r, rings='greedy', n_apertures=None):
+    """Апертуры в области свёртки: центральная (первые n_bin звёзд по эллиптическому радиусу, как
+    в legacy) и радиальные кольца каждого сектора с границами по звёздам ЭТОГО сектора.
+    greedy: кольца по n_bin звёзд, остаток < n_bin/2 сливается с предыдущим кольцом;
+    quantile: кольца равного веса по квантилям, их число — quantile_ring_counts (W — вес сектора
+    вне центра). Веса — prob реальных звёзд."""
+    folded, _ = fold_stars(uw, mode)
+    prob = numpy.asarray(prob, dtype=float)
+    r = numpy.sqrt(folded[:, 0] ** 2 + folded[:, 1] ** 2 / q_ap ** 2)
+    order = numpy.argsort(r, kind='stable')
+    order = order[r[order] < max_r]
+    cum = numpy.cumsum(prob[order])
+    first_out = int(numpy.searchsorted(cum, n_bin - 1, side='right')) + 1   # legacy: > n_bin-1 закрывает
+    if first_out >= len(order):
+        raise RuntimeError(f'n_bin={n_bin}: центральная апертура вбирает все звёзды')
+    central = 0.5 * (r[order[first_out - 1]] + r[order[first_out]])
+    sectors = sector_index(folded, mode, q_ap)
+    bounds, counts, weights = [], [len(order[:first_out])], [float(prob[order[:first_out]].sum())]
+    aperture_members = [order[:first_out]]
+    rest = order[first_out:]
+    sector_members = [rest[sectors[rest] == k] for k in range(len(FOLD_SECTORS[mode]))]
+    for k, members in enumerate(sector_members):
+        if len(members) == 0:
+            raise RuntimeError(f'сектор {k} режима {mode}: нет звёзд вне центральной апертуры '
+                               f'при n_bin={n_bin}')
+    if rings == 'quantile':
+        ring_counts = quantile_ring_counts([prob[m].sum() for m in sector_members], n_bin, n_apertures)
+    for k, members in enumerate(sector_members):
+        if rings == 'quantile':
+            cum_s = numpy.cumsum(prob[members])
+            n_rings = int(ring_counts[k])
+            cuts = numpy.searchsorted(cum_s, cum_s[-1] * numpy.arange(1, n_rings) / n_rings, side='right')
+            if len(cuts) and (cuts[0] < 1 or cuts[-1] > len(members) - 1 or numpy.any(numpy.diff(cuts) < 1)):
+                raise RuntimeError(f'сектор {k} режима {mode}: кольца по квантилям вырождены при n_bin={n_bin}')
+            groups = numpy.split(members, cuts)
+            edges = [central] + [0.5 * (r[members[c - 1]] + r[members[c]]) for c in cuts]
+        else:
+            edges, groups, acc, current = [central], [], 0.0, []
+            for j, star in enumerate(members):
+                if acc > n_bin - 1:
+                    edges.append(0.5 * (r[members[j - 1]] + r[star]))
+                    groups.append(current)
+                    acc, current = 0.0, []
+                acc += prob[star]
+                current.append(star)
+            groups.append(current)
+            if len(groups) > 1 and prob[groups[-1]].sum() < 0.5 * n_bin:
+                last = groups.pop()
+                groups[-1] = groups[-1] + last
+                edges.pop()
+        edges.append(r[members[-1]] + 0.01)
+        bounds.append(edges)
+        counts.append(len(members))
+        weights.extend(float(prob[g].sum()) for g in groups)
+        aperture_members.extend(numpy.asarray(g, dtype=int) for g in groups)
+    return dict(central=central, bounds=bounds, counts=counts, aperture_weights=weights, members=aperture_members,
+                n_apertures=1 + sum(len(b) - 1 for b in bounds))
+
+
+def choose_n_bin(uw, prob, mode, q_ap, max_r, n_apertures, rings='greedy'):
+    """greedy: наибольший n_bin, дающий ровно n_apertures апертур (иначе ближайшее число апертур);
+    quantile: кольца распределяются ровно на n_apertures, n_bin (центр) — с наименьшим разбросом
+    весов апертур."""
+    total = float(numpy.sum(numpy.asarray(prob)[numpy.hypot(*numpy.asarray(uw).T) < 2 * max_r]))
+    best = None
+    for n_bin in range(10, int(2 * total / n_apertures) + 2):
+        try:
+            part = partition_folded(uw, prob, mode, n_bin, q_ap, max_r, rings,
+                                    n_apertures if rings == 'quantile' else None)
+        except RuntimeError:
+            continue
+        count = part['n_apertures']
+        spread = (max(part['aperture_weights']) - min(part['aperture_weights'])) if rings == 'quantile' else 0.0
+        rank = (abs(count - n_apertures), spread, -n_bin)
+        if best is None or rank < best[0]:
+            best = (rank, n_bin)
+    if best is None:
+        raise RuntimeError(f'режим {mode}: не удалось подобрать n_bin для {n_apertures} апертур')
+    return best[1]
+
+
+def _arc(t0, t1, q_ap):
+    n = max(2, int(round(30 * (t1 - t0) / (numpy.pi / 4)))) + 1
+    t = numpy.linspace(t0, t1, n)
+    return numpy.column_stack((numpy.cos(t), numpy.sin(t) * q_ap))
+
+
+def aperture_polygons(partition, mode, q_ap):
+    """Базовые многоугольники (в области свёртки): центральная часть эллипса и кольцевые секторы."""
+    central = partition['central']
+    if mode == 'none':
+        polygons = [_arc(0.0, 2 * numpy.pi, q_ap)[:-1] * central]
+    elif mode == 'point':
+        polygons = [_arc(-numpy.pi / 2, numpy.pi / 2, q_ap) * central]
+    else:
+        polygons = [numpy.vstack((_arc(0.0, numpy.pi / 2, q_ap) * central, [[0.0, 0.0]]))]
+    for (t0, t1), edges in zip(FOLD_SECTORS[mode], partition['bounds']):
+        arc = _arc(t0, t1, q_ap)
+        for inner, outer in zip(edges[:-1], edges[1:]):
+            polygons.append(numpy.vstack((arc * outer, arc[::-1] * inner)))
+    return polygons
+
+
+def mirror_polygons(polygons, mode):
+    """Все зеркальные образы (порядок: образ, затем апертура) и знаки скорости образов."""
+    images, signs = [], []
+    for su, sw, sv in FOLD_IMAGES[mode]:
+        for polygon in polygons:
+            image = numpy.asarray(polygon) * [su, sw]
+            images.append(image[::-1].copy() if su * sw < 0 else image)   # отражение: сохранить обход
+        signs.append(sv)
+    return images, tuple(signs)
+
+
+def fold_losvd(values, num_apertures, v_signs):
+    """Свернуть LOSVD с зеркальных образов на базовые апертуры: (..., n_img*N*nb) -> (..., N*nb).
+    Для образа с sv=-1 B-сплайны по скорости переставляются k -> nb-1-k (симметричная gridv)."""
+    if v_signs is None:
+        return values
+    values = numpy.asarray(values)
+    lead = values.shape[:-1]
+    cube = values.reshape(lead + (len(v_signs), num_apertures, -1))
+    folded = sum(cube[..., i, :, :] if sv > 0 else cube[..., i, :, ::-1] for i, sv in enumerate(v_signs))
+    return folded.reshape(lead + (-1,))
+
+
 sc=numpy.pi*D/180
 xy_a2vleP_P21  = numpy.zeros((2 if DOUBLE else 1)*len(P21), 
-    dtype=[('x','float64'),('y_','float64'),('a2','float64'),('vl','float64'),('err_v','float64'),('prob','float64')])
+    dtype=[('x','float64'),('y_','float64'),('a2','float64'),('vl','float64'),('err_v','float64'),('prob','float64'),
+           ('src','int64'),('sgn','float64')])   # src/sgn: звезда P21 и знак копии для парного шума (gh_id>=1)
 for i in range(len(P21)):
     X = sc*(P21[i,1]-P21_ra)*numpy.cos(P21_de*numpy.pi/180)
     Y = sc*(P21[i,2]-P21_de)
@@ -531,6 +819,7 @@ for i in range(len(P21)):
     xy_a2vleP_P21[k0]['vl'] = P21[i,5]-P21_vl
     xy_a2vleP_P21[k0]['err_v'] = P21[i,6] 
     xy_a2vleP_P21[k0]['prob'] = P21[i,9]
+    xy_a2vleP_P21[k0]['src'], xy_a2vleP_P21[k0]['sgn'] = i, 1.0
     
     # Удвоение данных (симметризация): зеркальная точка (-X,-Y,-vl).
     # Отключается флагом --no-double для оценки смещения результата.
@@ -542,10 +831,11 @@ for i in range(len(P21)):
         xy_a2vleP_P21[k1]['vl'] = - xy_a2vleP_P21[k0]['vl']
         xy_a2vleP_P21[k1]['err_v'] = xy_a2vleP_P21[k0]['err_v'] 
         xy_a2vleP_P21[k1]['prob']  = xy_a2vleP_P21[k0]['prob']
+        xy_a2vleP_P21[k1]['src'], xy_a2vleP_P21[k1]['sgn'] = i, -1.0
 
 xy_a2vleP_P21.sort(order='a2')
 
-max_r = 2.1
+max_r = MAX_R   # 2.1 (legacy и по умолчанию); --r-max none = inf
 rm2 = max_r**2
 xy_a2vleP_P21 = xy_a2vleP_P21[numpy.where(xy_a2vleP_P21['a2'][:]<rm2)]
 
@@ -562,113 +852,130 @@ for i in range(len(xy_a2vleP_P21)):
     err_P21[i]  = xy_a2vleP_P21[i]['err_v']
     prob_P21[i] = xy_a2vleP_P21[i]['prob']
 
-n_bin = N_BIN
-tg1 = q_ap*numpy.tan(numpy.pi/8)
-ct2 = q_ap/numpy.tan(numpy.pi/8)
-bound_circR      = [[],[],[],[],[],[],[],[],[]]
-sectors_P21RvleP = [[],[],[],[],[],[],[],[],[]]
-add_vleP         = [[],[],[],[],[],[],[],[],[]]
-sect_i   = [0,0,0,0,0,0,0,0,0]
-app_num_j= [0,0,0,0,0,0,0,0,0]
-max_a2   = [0,0,0,0,0,0,0,0,0]
-sector_star_count = [0,0,0,0,0,0,0,0,0]  # диагностика: сколько звёзд попало в каждый сектор
-sector = 0
-for j in range(len(xy_a2vleP_P21)):
-    if(app_num_j[0]>n_bin-1) :
-        if(xy_a2vleP_P21['a2'][j] > rm2) :
-            break
-        if(xy_a2vleP_P21['x'][j] >= 0) :
-            if(numpy.abs(xy_a2vleP_P21['y_'][j]) <= tg1*xy_a2vleP_P21['x'][j]) :
-                sector = 1
-            else:
-                if(numpy.abs(xy_a2vleP_P21['y_'][j]) < ct2*xy_a2vleP_P21['x'][j]) :
-                    if(xy_a2vleP_P21['y_'][j]>0):
-                       sector = 2
-                    else:
-                       sector = 8
-                else:
-                    if(xy_a2vleP_P21['y_'][j]>0):
-                       sector = 3
-                    else:
-                       sector = 7
-        else:
-            if(numpy.abs(xy_a2vleP_P21['y_'][j]) <= tg1*numpy.abs(xy_a2vleP_P21['x'][j])) :
-                sector = 5
-            else :
-                if(numpy.abs(xy_a2vleP_P21['y_'][j]) < ct2*numpy.abs(xy_a2vleP_P21['x'][j])) :
-                    if(xy_a2vleP_P21['y_'][j]>0):
-                        sector = 4
-                    else:
-                        sector = 6
-                else:
-                    if(xy_a2vleP_P21['y_'][j]>0):
-                        sector = 3
-                    else:
-                        sector = 7
-
-        max_a2[sector] = xy_a2vleP_P21['a2'][j]
-        sector_star_count[sector] += 1
-        if(app_num_j[sector]>n_bin-1) :
-            sectors_P21RvleP[sector].extend(numpy.array([add_vleP[sector]]))
-            add_vleP[sector] = []
-            add_vleP[sector].append(xy_a2vleP_P21[['vl', 'err_v', 'prob']][j])
-            sect_i[sector] += 1
-            app_num_j[sector] = xy_a2vleP_P21['prob'][j]
-            bound_circR[sector].append((xy_a2vleP_P21['a2'][j-1]**0.5 + xy_a2vleP_P21['a2'][j]**0.5)/2)
-        else:
-            add_vleP[sector].append(xy_a2vleP_P21[['vl', 'err_v', 'prob']][j])
-            app_num_j[sector] += xy_a2vleP_P21['prob'][j]
-    else:
-        add_vleP[0].append(xy_a2vleP_P21[['vl', 'err_v', 'prob']][j])
-        app_num_j[0] += xy_a2vleP_P21['prob'][j]
-        sector_star_count[0] += 1
+if DATA_SYM == 'legacy':
+    n_bin = N_BIN
+    tg1 = q_ap*numpy.tan(numpy.pi/8)
+    ct2 = q_ap/numpy.tan(numpy.pi/8)
+    bound_circR      = [[],[],[],[],[],[],[],[],[]]
+    sectors_P21RvleP = [[],[],[],[],[],[],[],[],[]]
+    add_vleP         = [[],[],[],[],[],[],[],[],[]]
+    sect_i   = [0,0,0,0,0,0,0,0,0]
+    app_num_j= [0,0,0,0,0,0,0,0,0]
+    max_a2   = [0,0,0,0,0,0,0,0,0]
+    sector_star_count = [0,0,0,0,0,0,0,0,0]  # диагностика: сколько звёзд попало в каждый сектор
+    sector = 0
+    for j in range(len(xy_a2vleP_P21)):
         if(app_num_j[0]>n_bin-1) :
-            sectors_P21RvleP[0].extend(numpy.array([add_vleP[0]]))
-            for s in range(len(bound_circR)):
-                bound_circR[s].append((xy_a2vleP_P21['a2'][j]**0.5 + xy_a2vleP_P21['a2'][j+1]**0.5)/2)
+            if(xy_a2vleP_P21['a2'][j] > rm2) :
+                break
+            if(xy_a2vleP_P21['x'][j] >= 0) :
+                if(numpy.abs(xy_a2vleP_P21['y_'][j]) <= tg1*xy_a2vleP_P21['x'][j]) :
+                    sector = 1
+                else:
+                    if(numpy.abs(xy_a2vleP_P21['y_'][j]) < ct2*xy_a2vleP_P21['x'][j]) :
+                        if(xy_a2vleP_P21['y_'][j]>0):
+                           sector = 2
+                        else:
+                           sector = 8
+                    else:
+                        if(xy_a2vleP_P21['y_'][j]>0):
+                           sector = 3
+                        else:
+                           sector = 7
+            else:
+                if(numpy.abs(xy_a2vleP_P21['y_'][j]) <= tg1*numpy.abs(xy_a2vleP_P21['x'][j])) :
+                    sector = 5
+                else :
+                    if(numpy.abs(xy_a2vleP_P21['y_'][j]) < ct2*numpy.abs(xy_a2vleP_P21['x'][j])) :
+                        if(xy_a2vleP_P21['y_'][j]>0):
+                            sector = 4
+                        else:
+                            sector = 6
+                    else:
+                        if(xy_a2vleP_P21['y_'][j]>0):
+                            sector = 3
+                        else:
+                            sector = 7
 
-for s in range(1,len(sectors_P21RvleP)):
-    sectors_P21RvleP[s].extend(numpy.array([add_vleP[s]]))
-    bound_circR[s].append(max_a2[s]**0.5 + 0.01)
+            max_a2[sector] = xy_a2vleP_P21['a2'][j]
+            sector_star_count[sector] += 1
+            if(app_num_j[sector]>n_bin-1) :
+                sectors_P21RvleP[sector].extend(numpy.array([add_vleP[sector]]))
+                add_vleP[sector] = []
+                add_vleP[sector].append(xy_a2vleP_P21[['vl', 'err_v', 'prob']][j])
+                sect_i[sector] += 1
+                app_num_j[sector] = xy_a2vleP_P21['prob'][j]
+                bound_circR[sector].append((xy_a2vleP_P21['a2'][j-1]**0.5 + xy_a2vleP_P21['a2'][j]**0.5)/2)
+            else:
+                add_vleP[sector].append(xy_a2vleP_P21[['vl', 'err_v', 'prob']][j])
+                app_num_j[sector] += xy_a2vleP_P21['prob'][j]
+        else:
+            add_vleP[0].append(xy_a2vleP_P21[['vl', 'err_v', 'prob']][j])
+            app_num_j[0] += xy_a2vleP_P21['prob'][j]
+            sector_star_count[0] += 1
+            if(app_num_j[0]>n_bin-1) :
+                sectors_P21RvleP[0].extend(numpy.array([add_vleP[0]]))
+                for s in range(len(bound_circR)):
+                    bound_circR[s].append((xy_a2vleP_P21['a2'][j]**0.5 + xy_a2vleP_P21['a2'][j+1]**0.5)/2)
 
-# --- Guard: вырожденные секторы -----------------------------------------
-# При больших n_bin (или неудачном разбиении) сектор может не получить ни
-# одной звезды за пределами центральной апертуры (max_a2[s] остаётся 0).
-# Тогда bound_circR[s] = [R_центр, 0.01] — внешний радиус МЕНЬШЕ внутреннего,
-# кольцо вырождено (инвертировано), и падение произойдёт много позже в
-# agama.Target с невнятным сообщением. Проверяем монотонность границ и
-# наличие хотя бы одной звезды в каждом секторе явно, здесь и сейчас.
-for s in range(1, len(bound_circR)):
-    n_apertures_s = len(bound_circR[s]) - 1
-    if sector_star_count[s] == 0 or any(
-        bound_circR[s][k+1] <= bound_circR[s][k] for k in range(len(bound_circR[s]) - 1)
-    ):
-        raise RuntimeError(
-            f"Сектор {s}: {sector_star_count[s]} звёзд, {n_apertures_s} апертур "
-            f"при n_bin={n_bin} — недостаточно данных для построения апертур этого "
-            f"сектора (границы: {bound_circR[s]}). Уменьшите n_bin или проверьте "
-            f"разбиение на секторы."
-        )
+    for s in range(1,len(sectors_P21RvleP)):
+        sectors_P21RvleP[s].extend(numpy.array([add_vleP[s]]))
+        bound_circR[s].append(max_a2[s]**0.5 + 0.01)
 
-circ_points = [[],[],[],[],[],[],[],[],[]]
-phit=numpy.linspace(0, 2*numpy.pi, 121)
-circ_points[0] = numpy.column_stack(( numpy.cos(phit) , numpy.sin(phit)*q_ap ))
-for i in (range(1,len(sectors_P21RvleP))) :
-    phit = numpy.linspace((i-1.5)*numpy.pi/4, (i-0.5)*numpy.pi/4, 31)
-    circ_points[i] = numpy.column_stack(( numpy.cos(phit) , numpy.sin(phit)*q_ap ))
+    # --- Guard: вырожденные секторы -----------------------------------------
+    # При больших n_bin (или неудачном разбиении) сектор может не получить ни
+    # одной звезды за пределами центральной апертуры (max_a2[s] остаётся 0).
+    # Тогда bound_circR[s] = [R_центр, 0.01] — внешний радиус МЕНЬШЕ внутреннего,
+    # кольцо вырождено (инвертировано), и падение произойдёт много позже в
+    # agama.Target с невнятным сообщением. Проверяем монотонность границ и
+    # наличие хотя бы одной звезды в каждом секторе явно, здесь и сейчас.
+    for s in range(1, len(bound_circR)):
+        n_apertures_s = len(bound_circR[s]) - 1
+        if sector_star_count[s] == 0 or any(
+            bound_circR[s][k+1] <= bound_circR[s][k] for k in range(len(bound_circR[s]) - 1)
+        ):
+            raise RuntimeError(
+                f"Сектор {s}: {sector_star_count[s]} звёзд, {n_apertures_s} апертур "
+                f"при n_bin={n_bin} — недостаточно данных для построения апертур этого "
+                f"сектора (границы: {bound_circR[s]}). Уменьшите n_bin или проверьте "
+                f"разбиение на секторы."
+            )
 
-sectAPP = []
-addAPP = []
-addAPP.append(numpy.vstack((circ_points[0]*bound_circR[0][0])) )
-sectAPP.extend(addAPP)
+    circ_points = [[],[],[],[],[],[],[],[],[]]
+    phit=numpy.linspace(0, 2*numpy.pi, 121)
+    circ_points[0] = numpy.column_stack(( numpy.cos(phit) , numpy.sin(phit)*q_ap ))
+    for i in (range(1,len(sectors_P21RvleP))) :
+        phit = numpy.linspace((i-1.5)*numpy.pi/4, (i-0.5)*numpy.pi/4, 31)
+        circ_points[i] = numpy.column_stack(( numpy.cos(phit) , numpy.sin(phit)*q_ap ))
 
-for i in range(1,len(bound_circR)) : 
-    for k in range(len(bound_circR[i])-1) : 
-        addAPP = []
-        addAPP.append(numpy.vstack((circ_points[i]*bound_circR[i][k+1],
-                                list(reversed(circ_points[i]*bound_circR[i][k]) )
-                                )) )
-        sectAPP.extend(addAPP)
+    sectAPP = []
+    addAPP = []
+    addAPP.append(numpy.vstack((circ_points[0]*bound_circR[0][0])) )
+    sectAPP.extend(addAPP)
+
+    for i in range(1,len(bound_circR)) :
+        for k in range(len(bound_circR[i])-1) :
+            addAPP = []
+            addAPP.append(numpy.vstack((circ_points[i]*bound_circR[i][k+1],
+                                    list(reversed(circ_points[i]*bound_circR[i][k]) )
+                                    )) )
+            sectAPP.extend(addAPP)
+    APERTURE_POLYGONS, FOLD_V_SIGNS = sectAPP, None   # одна копия каждой апертуры, без свёртки
+else:
+    _star_uw = numpy.column_stack((xy_a2vleP_P21['x'], xy_a2vleP_P21['y_']))
+    if N_BIN is None:
+        N_BIN = choose_n_bin(_star_uw, xy_a2vleP_P21['prob'], DATA_SYM, q_ap, max_r, N_APERTURES, RINGS)
+    n_bin = N_BIN
+    fold_partition = partition_folded(_star_uw, xy_a2vleP_P21['prob'], DATA_SYM, n_bin, q_ap, max_r, RINGS,
+                                      N_APERTURES if RINGS == 'quantile' else None)
+    bound_circR = [[fold_partition['central']]] + fold_partition['bounds']
+    sector_star_count = fold_partition['counts']
+    sectAPP = aperture_polygons(fold_partition, DATA_SYM, q_ap)
+    APERTURE_POLYGONS, FOLD_V_SIGNS = mirror_polygons(sectAPP, DATA_SYM)
+    print(f"[data-sym] {DATA_SYM}: n_bin={n_bin} ({'подобран по N_APERTURES=' + str(N_APERTURES) if N_APERTURES else 'задан'}), "
+          f"{len(sectAPP)} апертур x {len(FOLD_V_SIGNS)} зеркальных образов, кольца {RINGS}, "
+          f"r_max={max_r:g} ({len(xy_a2vleP_P21)} звёзд), "
+          f"звёзд в апертурах (вес): {numpy.round(fold_partition['aperture_weights'], 1).tolist()}")
 
 # ==============================================================
 #  КЛАСС WeightedScaler
@@ -940,7 +1247,7 @@ intTime   = 100.
 regul     = 1.0
 ghorder   = 6
 degree    = 2
-symmetry  = 't'
+symmetry  = MODEL_SYMMETRY   # модельные Target ('t'; 'n' при gh_id=2, 'a' при gh_id=4)
 usehist   = 0
 variant   = 'Hist' if usehist else 'GH'
 # RNG policy:
@@ -979,13 +1286,12 @@ velpsf = 0.0
 hist_degree = 0
 hist_gridv  = numpy.linspace(-50, 50, 50)
 
-psf2   = 0.01
 kinemParams2 = dict(
     type     = 'LOSVD',
     symmetry = symmetry,
     alpha    = alpha,
     beta     = beta,
-    gamma    = gamma2,
+    gamma    = gamma2 if TARGET_GAMMA == 'posang' else 0.0,   # Q38: zero = апертуры по осям галактики
     psf      = psf2,
     velpsf   = velpsf,
     degree   = degree,
@@ -1006,7 +1312,7 @@ gridy_min = bound_circR[0][0] * q_ap / n_grids_y_per_bin
 # apertures"). Пересобираем gridx/gridy с тем же числом узлов и тем же
 # xmin (плотность у центра), но с xmax = максимум |x|/|y| по всем вершинам
 # реальных апертур (+ запас gridx_min/gridy_min, как раньше).
-_app_pts  = numpy.vstack(sectAPP)
+_app_pts  = numpy.vstack(APERTURE_POLYGONS)   # legacy: = sectAPP
 gridx_max = numpy.abs(_app_pts[:, 0]).max() + gridx_min
 gridy_max = numpy.abs(_app_pts[:, 1]).max() + gridy_min
 gridx = agama.nonuniformGrid(nnodes=n_grids+1, xmin=gridx_min, xmax=gridx_max)
@@ -1034,15 +1340,20 @@ print(f"  сетка gridy: [{gridy.min():.4f}, {gridy.max():.4f}], узлов={
 # коллизия со старыми несовместимыми шардами исключена ПО ПОСТРОЕНИЮ, а не
 # отлавливается постфактум при попытке reuse.
 _geom_hasher = hashlib.md5()
+if DATA_SYM != 'legacy':
+    _geom_hasher.update(f'spatial_psf={psf2!r};'.encode())
 _geom_hasher.update(numpy.ascontiguousarray(gridx, dtype='float64').tobytes())
 _geom_hasher.update(numpy.ascontiguousarray(gridy, dtype='float64').tobytes())
-for _app in sectAPP:
+for _app in APERTURE_POLYGONS:
     _geom_hasher.update(numpy.ascontiguousarray(_app, dtype='float64').tobytes())
 GEOM_HASH = _geom_hasher.hexdigest()[:8]
 print(f"  GEOM_HASH={GEOM_HASH} (сетка+апертуры; входит в имя файла библиотеки орбит)")
 
-target       = agama.Target(apertures=sectAPP, gridx=gridx, gridy=gridy, **kinemParams2)
-datacube_P21 = target((xv_P21,prob_P21)).reshape(len(sectAPP), -1)
+# Target, бинирующий НАБЛЮДЕНИЯ: symmetry задаёт gh_id (DATA_SYMMETRY); модельные
+# Target датасетов ниже берут kinemParams2 (MODEL_SYMMETRY).
+target       = agama.Target(apertures=APERTURE_POLYGONS, gridx=gridx, gridy=gridy,
+                            **dict(kinemParams2, symmetry=DATA_SYMMETRY))
+datacube_P21 = fold_losvd(target((xv_P21,prob_P21)), len(sectAPP), FOLD_V_SIGNS).reshape(len(sectAPP), -1)
 ghm_moments_P21 = agama.ghMoments(degree=degree, gridv=gridv, matrix=datacube_P21, ghorder=ghorder)
 
 n_boot = 100
@@ -1052,13 +1363,25 @@ bootxv_P21  = numpy.vstack([xv_P21] * n_boot)
 # resulting GH-moment errors — and hence penalties — are comparable between
 # workers. (This is the only numpy-random consumer here; LHS uses its own RNG,
 # torch/BoTorch is decorrelated per-process — see RNG policy comment above.)
+def bootstrap_velocity_noise(err, src, sgn, n_boot, n_stars, paired):
+    """Возмущения скоростей n_boot подряд уложенных копий выборки (seed задаёт вызывающий).
+    paired=False (gh_id=0): своё отклонение на каждую строку — дубль независим от оригинала.
+    paired=True: одно отклонение на звезду P21 (src), дубль (sgn=-1) получает его со знаком минус,
+    т.к. (-X,-Y,-vl) — та же измеренная скорость."""
+    if not paired:
+        return numpy.hstack([err] * n_boot) * numpy.random.normal(size=n_boot * len(err))
+    noise = numpy.random.normal(size=(n_boot, n_stars))
+    return (err * sgn * noise[:, src]).reshape(-1)
+
 numpy.random.seed(42)
-diffbootVZ  = numpy.hstack([err_P21] * n_boot) * numpy.random.normal(size=len(bootxv_P21))
+diffbootVZ  = bootstrap_velocity_noise(err_P21, xy_a2vleP_P21['src'], xy_a2vleP_P21['sgn'],
+                                       n_boot, len(P21), PAIRED_BOOT)
 bootxv_P21[:,4] += -diffbootVZ*sinbeta
 bootxv_P21[:,5] += diffbootVZ*cosbeta
 bootcube_P21 = numpy.zeros((len(sectAPP)*n_boot, datacube_P21.shape[1]), dtype='float64')
 for i in range(n_boot):
-    add_cube = target((bootxv_P21[i*len(xv_P21):(i+1)*len(xv_P21),:],prob_P21)).reshape(len(sectAPP), -1)
+    add_cube = fold_losvd(target((bootxv_P21[i*len(xv_P21):(i+1)*len(xv_P21),:],prob_P21)),
+                          len(sectAPP), FOLD_V_SIGNS).reshape(len(sectAPP), -1)
     bootcube_P21[i*len(sectAPP):(i+1)*len(sectAPP),:] = add_cube
     
 cube_errors = numpy.std(bootcube_P21.reshape(n_boot, -1), axis=0).reshape(datacube_P21.shape)
@@ -1076,16 +1399,73 @@ datasets.append(agama.schwarzlib.DensityDataset(
     **densityParams
 ) )
 
-datasets.append(agama.schwarzlib.KinemDatasetGH(
-    density   = densityStars,
-    tolerance = 0.01,
-    ghm_val   = ghm_val_P21[:,ind],
-    ghm_err   = ghm_err_P21[:,ind],
-    apertures = sectAPP,
-    gridx=gridx, 
-    gridy=gridy,
-    **kinemParams2
-) )
+class FoldedKinemDatasetGH(agama.schwarzlib.KinemDatasetGH):
+    """KinemDatasetGH для --data-sym none/point/bi: ограничения на базовых апертурах sectAPP,
+    модельный Target — на всех зеркальных образах; fold_matrix() сворачивает матрицу орбит
+    сразу после интегрирования тем же оператором fold_losvd, что и данные."""
+
+    def __init__(self, density, polygons, v_signs, **kwargs):
+        super().__init__(density=density, **kwargs)
+        base_mass = self.aperture_mass
+        self.fold_v_signs = tuple(v_signs)
+        self.target_params = dict(self.target_params, apertures=polygons)
+        self.target = agama.Target(**self.target_params)
+        masses = numpy.asarray(self.target(density)).reshape(len(self.fold_v_signs), self.num_aper)
+        self.aperture_mass = masses.sum(axis=0) / density.totalMass()
+        self.aperture_mass_err = self.aperture_mass * kwargs.get('tolerance', 0)
+        self.ghbasis[:, 0] *= self.aperture_mass / base_mass
+        self.response = None
+        if VELOCITY_ERRORS == 'mixture':
+            kernels, self.kernel_hash = kernels_for(fold_partition, err_P21, prob_P21)
+            self.response = VelocityResponse(agama, self, kernels)
+
+    def getOrbitMatrix(self, kinem_matrix, Upsilon):
+        if self.response is None:
+            return super().getOrbitMatrix(kinem_matrix, Upsilon)
+        return self.response.orbit_matrix(self, kinem_matrix, Upsilon)
+
+    def getGHMoments(self, LOSVD=None, Upsilon=None):
+        if self.response is None or LOSVD is None:
+            return super().getGHMoments(LOSVD, Upsilon)
+        return self.response.moments(self, LOSVD, Upsilon)
+
+    def getPenalty(self, model_losvd, Upsilon):
+        if self.response is None:
+            return super().getPenalty(model_losvd, Upsilon)
+        gh = self.getGHMoments(model_losvd, Upsilon)
+        mass = model_losvd.reshape(self.num_aper, -1) @ self.response.integrals
+        use = self.aperture_mass_err != 0
+        return numpy.r_[numpy.sum(((mass-self.aperture_mass)[use]/self.aperture_mass_err[use])**2),
+                        numpy.sum(((gh-self.ghm_val)/self.ghm_err)**2, axis=0)]
+
+    def fold_matrix(self, matrix):
+        return fold_losvd(matrix, self.num_aper, self.fold_v_signs)
+
+
+if FOLD_V_SIGNS is None:
+    datasets.append(agama.schwarzlib.KinemDatasetGH(
+        density   = densityStars,
+        tolerance = 0.01,
+        ghm_val   = ghm_val_P21[:,ind],
+        ghm_err   = ghm_err_P21[:,ind],
+        apertures = sectAPP,
+        gridx=gridx,
+        gridy=gridy,
+        **kinemParams2
+    ) )
+else:
+    datasets.append(FoldedKinemDatasetGH(
+        density   = densityStars,
+        polygons  = APERTURE_POLYGONS,
+        v_signs   = FOLD_V_SIGNS,
+        tolerance = 0.01,
+        ghm_val   = ghm_val_P21[:,ind],
+        ghm_err   = ghm_err_P21[:,ind],
+        apertures = sectAPP,
+        gridx=gridx,
+        gridy=gridy,
+        **kinemParams2
+    ) )
 
 alphah    = 2.0
 betah     = 3
@@ -1117,6 +1497,13 @@ EVALUATION_CONTEXT = (_BASE_EVALUATION_CONTEXT if (POT_LMAX, POT_NGRID) == (4, 2
         + b''.join(numpy.asarray(value).tobytes() for dataset in datasets
                    for value in (dataset.cons_val, dataset.cons_err))
     ).hexdigest())
+if DSYM_TAG:   # model symmetry / Target gamma of the new modes; legacy contexts unchanged
+    _BASE_EVALUATION_CONTEXT = hashlib.sha256((_BASE_EVALUATION_CONTEXT + DSYM_TAG).encode()).hexdigest()
+    EVALUATION_CONTEXT = hashlib.sha256((EVALUATION_CONTEXT + DSYM_TAG).encode()).hexdigest()
+if SCORE_TAG:
+    _score = SCORE_TAG + datasets[1].kernel_hash
+    _BASE_EVALUATION_CONTEXT = hashlib.sha256((_BASE_EVALUATION_CONTEXT + _score).encode()).hexdigest()
+    EVALUATION_CONTEXT = hashlib.sha256((EVALUATION_CONTEXT + _score).encode()).hexdigest()
 
 bounds_original = {
     'Q': (0.05, 2.5),
@@ -1582,6 +1969,8 @@ def halo_IC_lib_weights_pca_fixed(pc_coords, model_data, bounds_original,
                                  gridv_md5=hashlib.md5(gridv.tobytes()).hexdigest(),
                                  gridv_dtype=gridv.dtype.str)
                 _expected.update(halo_shape)
+                if globals().get('DSYM_TAG'):
+                    _expected['dsym_code'] = DSYM_CODE
                 _archived = store.archived(_ol_name, _expected)
                 _bytes = int(1.1 * 8 * numOrbits * (7 + sum(len(d.target) for d in datasets))) + 1048576
                 _storage_claim = store.claim(_ol_name, 0 if _archived or os.path.exists(_ol_path) else _bytes)
@@ -1610,6 +1999,11 @@ def halo_IC_lib_weights_pca_fixed(pc_coords, model_data, bounds_original,
                     for _shape_key, _shape_value in halo_shape.items():
                         _meta[_shape_key] = float(_npz[_shape_key]) if _shape_key in _npz.files else None
                         _meta_exp[_shape_key] = _shape_value
+                    # Определение данных/модели (legacy-файлы его не пишут) и время интегрирования.
+                    _meta['dsym_code'] = int(_npz['dsym_code']) if 'dsym_code' in _npz.files else None
+                    _meta_exp['dsym_code'] = DSYM_CODE if globals().get('DSYM_TAG') else None
+                    _meta['intTime'] = float(_npz['intTime']) if 'intTime' in _npz.files else None
+                    _meta_exp['intTime'] = float(intTime)
                     if _meta == _meta_exp:
                         matrices = [numpy.asarray(_npz['matrix_dens']),
                                     numpy.asarray(_npz['matrix_kinem'])]
@@ -1663,6 +2057,9 @@ def halo_IC_lib_weights_pca_fixed(pc_coords, model_data, bounds_original,
             if len(matrices) != len(datasets):
                 raise RuntimeError(f'agama.orbit вернул {len(matrices)} матриц '
                                    f'при {len(datasets)} датасетах')
+            # --data-sym none/point/bi: свернуть LOSVD зеркальных образов на базовые апертуры
+            matrices = [d.fold_matrix(m) if hasattr(d, 'fold_matrix') else m
+                        for d, m in zip(datasets, matrices)]
             log_mem('after integration')
             print(f"  [orbitlib] sample={sample_time_s:.1f}s orbit={orbit_time_s:.1f}s "
                   f"(numOrbits={numOrbits}, intTime={intTime}, omp_threads={AGAMA_ORBIT_THREADS}, "
@@ -1673,7 +2070,8 @@ def halo_IC_lib_weights_pca_fixed(pc_coords, model_data, bounds_original,
         # ser_id) + хэш параметров ГАЛО (Q, gh, rh, rho0). НЕ включает:
         #   * gh_id  — проекционные матрицы не зависят от GH-коэффициентов
         #              наблюдений (те меняют лишь cons_val/cons_err датасета) →
-        #              библиотека переиспользуема для любых gh_id;
+        #              библиотека переиспользуема для gh_id=0 и 1 (gh_id=2 меняет
+        #              модельные Target: маркер msym в orblib_key, сохранение запрещено);
         #   * hostname — чтобы библиотеки разных процессов объединялись (union),
         #              а точки-дубликаты дедуплицировались.
         # Орбитные IC стохастичны (RNG AGAMA) → для одних параметров содержимое
@@ -1716,6 +2114,7 @@ def halo_IC_lib_weights_pca_fixed(pc_coords, model_data, bounds_original,
                                              intTime=intTime, gridv=gridv,
                                              degree=degree, ghorder=ghorder,
                                              n_bin=N_BIN, double=int(DOUBLE), ser_id=SER_ID,
+                                             **({'dsym_code': DSYM_CODE} if globals().get('DSYM_TAG') else {}),
                                              **halo_shape))
                                     _fh.flush()
                                     os.fsync(_fh.fileno())

@@ -41,6 +41,9 @@ py/.orblib_shards_*/
 py/orblib_*.tar
 # Проверка одной модели (run_single_model.py / launch_single_model.sh).
 py/orblib_single/
+# Проверки gh_id (ghid_check.py): изолированные store и копии библиотек с другого хоста.
+py/orblib_ghcheck/
+py/orblib_tycho/
 py/single_*.txt
 py/report_single_*
 py/summary_single_*

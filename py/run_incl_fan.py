@@ -9,9 +9,12 @@ initial conditions and the integration, i.e. ~97 % of the cost of a model (orbit
 against ~11 s for the whole Upsilon search). This driver therefore integrates once and passes
 several LOSVD targets, one per inclination, to a single agama.orbit call.
 
-The per-inclination observational side is rebuilt EXACTLY and for free:
-  * ghm_val/ghm_err do not depend on incl at all (doc/ai/07_incl_penalty_analysis.md, section 2;
-    checked numerically here by --diagnose, check "observables");
+The per-inclination constraints are rebuilt EXACTLY as the harness would build them, at no
+orbit cost:
+  * ghm_val/ghm_err DO depend on incl (measured 2026-11-11, contrary to doc 07 section 2): with
+    symmetry='t' TargetLOSVD also adds a z-flipped copy of every star, which lands at
+    (x, y_*cos 2i) with velocity -vl*cos 2i -- the mirror image only at incl=90. They are
+    therefore recomputed per member with the harness's own bootstrap (seed 42);
   * aperture masses in KinemDatasetGH and cons_val in DensityDataset are rebuilt from the exact
     deprojected Sersic density axRZst(i) = sqrt(q_ap^2 - cos^2 i)/sin i of each inclination.
 Only two approximations remain, and both are measurable:
@@ -245,13 +248,53 @@ def aperture_target(mod, incl):
                             **kinem_params(mod, incl))
 
 
-def build_datasets(mod, incl, density=None):
-    """Datasets of one inclination with EXACT constraints (observations do not depend on incl)."""
+def observed_constraints(mod, incl):
+    """GH constraints exactly as the harness builds them at this inclination (same star table,
+    same Target, same seed-42 bootstrap). They are NOT incl-invariant: with symmetry='t' the
+    Target adds a z-flipped copy of every star, at (x, y_*cos 2i) with velocity -vl*cos 2i."""
+    import numpy
+    stars, prob, count = mod.xy_a2vleP_P21, mod.prob_P21, len(mod.sectAPP)
+    beta = math.radians(incl)
+    xv = numpy.zeros((len(stars), 6), dtype='float64')
+    xv[:, 0] = stars['x']
+    xv[:, 1] = stars['y_'] * math.cos(beta)
+    xv[:, 2] = stars['y_'] * math.sin(beta)
+    xv[:, 4] = -stars['vl'] * math.sin(beta)
+    xv[:, 5] = stars['vl'] * math.cos(beta)
+    target = aperture_target(mod, incl)
+    cube = target((xv, prob)).reshape(count, -1)
+    boot = numpy.vstack([xv] * mod.n_boot)
+    numpy.random.seed(42)   # the harness's fixed observation-error realisation
+    diff = numpy.hstack([mod.err_P21] * mod.n_boot) * numpy.random.normal(size=len(boot))
+    boot[:, 4] += -diff * math.sin(beta)
+    boot[:, 5] += diff * math.cos(beta)
+    cubes = numpy.zeros((count * mod.n_boot, cube.shape[1]), dtype='float64')
+    for i in range(mod.n_boot):
+        cubes[i*count:(i+1)*count, :] = target(
+            (boot[i*len(xv):(i+1)*len(xv), :], prob)).reshape(count, -1)
+    errors = numpy.std(cubes.reshape(mod.n_boot, -1), axis=0).reshape(cube.shape)
+    val, err = mod.agama.schwarzlib.ghMomentsErrors(
+        degree=mod.degree, gridv=mod.gridv, values=cube, errors=errors, ghorder=mod.ghorder)
+    return dict(datacube=cube, ghm_val=numpy.asarray(val), ghm_err=numpy.asarray(err))
+
+
+def member_observables(mod, incl):
+    """The harness's own arrays at its inclination (bit-identical to a normal evaluation),
+    otherwise the per-inclination recomputation."""
+    if abs(float(mod.incl) - incl) <= 1e-9:
+        return dict(datacube=mod.datacube_P21, ghm_val=mod.ghm_val_P21, ghm_err=mod.ghm_err_P21)
+    return observed_constraints(mod, incl)
+
+
+def build_datasets(mod, incl, density=None, observed=None):
+    """Datasets of one inclination with the constraints the harness would use at that inclination:
+    exact deprojected density and the observations symmetrised at this incl."""
     density = stellar_density(mod, incl) if density is None else density
+    observed = member_observables(mod, incl) if observed is None else observed
     return [mod.agama.schwarzlib.DensityDataset(density=density, tolerance=0.0, **mod.densityParams),
             mod.agama.schwarzlib.KinemDatasetGH(
                 density=density, tolerance=0.01,
-                ghm_val=mod.ghm_val_P21[:, mod.ind], ghm_err=mod.ghm_err_P21[:, mod.ind],
+                ghm_val=observed['ghm_val'][:, mod.ind], ghm_err=observed['ghm_err'][:, mod.ind],
                 apertures=mod.sectAPP, gridx=mod.gridx, gridy=mod.gridy, **kinem_params(mod, incl))]
 
 
@@ -284,52 +327,43 @@ def _deviation(numpy, measured, reference):
                 max=float(relative.max()))
 
 
-def check_observables(mod, inclinations, bootstrap=False):
-    """Check D4: the observational constraints do not depend on incl (doc 07, section 2).
+GH_NAMES = ('v', 'sigma', 'h3', 'h4', 'h5', 'h6')
 
-    The data are built as the inverse rotation by beta and the Target applies the forward one,
-    so the two cancel. Recomputed here from the harness's own star table for every inclination
-    and compared with the harness values -- the whole scheme rests on this invariance."""
+
+def check_observables(mod, inclinations):
+    """Check D4: how much the observational constraints change with incl, in penalty units.
+
+    shift = sum(((ghm_val(i) - ghm_val(harness incl)) / ghm_err(harness incl))**2) is the penalty
+    a model fitting the harness data perfectly would get against the data of inclination i, so it
+    is directly comparable with penalty differences. The self-check recomputes the harness
+    inclination and must reproduce the harness arrays."""
     import numpy
-    stars, prob = mod.xy_a2vleP_P21, mod.prob_P21
-    report = dict(harness_incl=float(mod.incl), bootstrap=bool(bootstrap), per_incl={})
+    ind = list(mod.ind)
+    ref_val, ref_err = mod.ghm_val_P21[:, ind], mod.ghm_err_P21[:, ind]
+    vscale = float(getattr(mod, 'vscale', 1.0))
+    report = dict(harness_incl=float(mod.incl), moments=list(GH_NAMES), per_incl={})
     for incl in inclinations:
-        beta = math.radians(incl)
-        xv = numpy.zeros((len(stars), 6), dtype='float64')
-        xv[:, 0] = stars['x']
-        xv[:, 1] = stars['y_'] * math.cos(beta)
-        xv[:, 2] = stars['y_'] * math.sin(beta)
-        xv[:, 4] = -stars['vl'] * math.sin(beta)
-        xv[:, 5] = stars['vl'] * math.cos(beta)
-        target = aperture_target(mod, incl)
-        cube = target((xv, prob)).reshape(len(mod.sectAPP), -1)
-        moments = mod.agama.ghMoments(degree=mod.degree, gridv=mod.gridv, matrix=cube,
-                                      ghorder=mod.ghorder)
-        entry = dict(datacube=_deviation(numpy, cube, mod.datacube_P21),
-                     gh_moments=_deviation(numpy, moments[:, mod.ind],
-                                           mod.ghm_moments_P21[:, mod.ind]))
-        if bootstrap:
-            boot = numpy.vstack([xv] * mod.n_boot)
-            numpy.random.seed(42)   # the harness's fixed observation-error realisation
-            diff = numpy.hstack([mod.err_P21] * mod.n_boot) * numpy.random.normal(size=len(boot))
-            boot[:, 4] += -diff * math.sin(beta)
-            boot[:, 5] += diff * math.cos(beta)
-            cubes = numpy.zeros((len(mod.sectAPP) * mod.n_boot, cube.shape[1]), dtype='float64')
-            for i in range(mod.n_boot):
-                cubes[i*len(mod.sectAPP):(i+1)*len(mod.sectAPP), :] = target(
-                    (boot[i*len(xv):(i+1)*len(xv), :], prob)).reshape(len(mod.sectAPP), -1)
-            errors = numpy.std(cubes.reshape(mod.n_boot, -1), axis=0).reshape(cube.shape)
-            val, err = mod.agama.schwarzlib.ghMomentsErrors(
-                degree=mod.degree, gridv=mod.gridv, values=cube, errors=errors, ghorder=mod.ghorder)
-            entry['gh_val'] = _deviation(numpy, val[:, mod.ind], mod.ghm_val_P21[:, mod.ind])
-            entry['gh_err'] = _deviation(numpy, err[:, mod.ind], mod.ghm_err_P21[:, mod.ind])
-        report['per_incl'][f'{incl:g}'] = entry
+        observed = observed_constraints(mod, incl)
+        val, err = observed['ghm_val'][:, ind], observed['ghm_err'][:, ind]
+        z2 = ((val - ref_val) / ref_err)**2
+        report['per_incl'][f'{incl:g}'] = dict(
+            shift=float(z2.sum()), shift_per_moment=dict(zip(GH_NAMES, map(float, z2.sum(axis=0)))),
+            mean_sigma_kms=float(val[:, 1].mean() * vscale),
+            mean_dsigma_kms=float((val[:, 1] - ref_val[:, 1]).mean() * vscale),
+            max_abs_dv_kms=float(numpy.abs(val[:, 0] - ref_val[:, 0]).max() * vscale),
+            mean_err_ratio=float((err / ref_err).mean()))
+        if abs(incl - float(mod.incl)) <= 1e-9:
+            report['self_check'] = dict(
+                max_abs_dval=float(numpy.abs(observed['ghm_val'] - mod.ghm_val_P21).max()),
+                max_abs_derr=float(numpy.abs(observed['ghm_err'] - mod.ghm_err_P21).max()),
+                datacube=_deviation(numpy, observed['datacube'], mod.datacube_P21))
     return report
 
 
 def check_aperture_masses(mod, inclinations, reference):
     """Check D1: the exact deprojection keeps aperture masses incl-invariant (q_proj == q_ap),
-    so the exact-vs-exact column is a pipeline control and the frozen column is the shape error."""
+    so the exact-vs-exact column is a pipeline control (zero up to the aperture-mass quadrature,
+    ~1e-6 measured) and the frozen column is the shape error."""
     import numpy
     density_ref = stellar_density(mod, reference)
     exact, frozen = {}, {}
@@ -399,9 +433,9 @@ def check_potential(mod, models, inclinations, reference, alphah, betah):
     return report
 
 
-def diagnose(mod, plan, alphah, betah, bootstrap=False):
+def diagnose(mod, plan, alphah, betah):
     return dict(shape=plan['shape'],
-                observables=check_observables(mod, plan['inclinations'], bootstrap),
+                observables=check_observables(mod, plan['inclinations']),
                 aperture_masses=check_aperture_masses(mod, plan['inclinations'], plan['reference']),
                 intrinsic_density=check_intrinsic_density(mod, plan['inclinations'], plan['reference']),
                 potential=check_potential(mod, plan['models'], plan['inclinations'],
@@ -596,10 +630,18 @@ def write_report(report, path):
 
 
 def format_diagnose(report):
-    lines = ['observables (must be at round-off: the data do not depend on incl):']
-    for incl, entry in sorted(report['observables']['per_incl'].items(), key=lambda kv: float(kv[0])):
-        lines.append(f"  incl={float(incl):5.1f}  datacube max={entry['datacube']['max']:.2e}  "
-                     f"GH max={entry['gh_moments']['max']:.2e}")
+    observables = report['observables']
+    check = observables.get('self_check')
+    lines = [f"observables vs the harness data at incl={observables['harness_incl']:g} "
+             f"(shift in penalty units; the data depend on incl through the z-flip):"]
+    if check is not None:
+        lines.append(f"  self-check: max|dval|={check['max_abs_dval']:.2e} "
+                     f"max|derr|={check['max_abs_derr']:.2e}")
+    for incl, entry in sorted(observables['per_incl'].items(), key=lambda kv: float(kv[0])):
+        lines.append(f"  incl={float(incl):5.1f}  shift={entry['shift']:9.3f}  "
+                     f"<sigma>={entry['mean_sigma_kms']:6.3f} km/s "
+                     f"(d={entry['mean_dsigma_kms']:+.3f})  max|dv|={entry['max_abs_dv_kms']:.3f} km/s  "
+                     + ' '.join(f"{k}={v:.2f}" for k, v in entry['shift_per_moment'].items()))
     lines.append('aperture masses (exact-vs-exact = pipeline control; frozen-vs-exact = shape error):')
     for incl, entry in sorted(report['aperture_masses']['per_incl'].items(), key=lambda kv: float(kv[0])):
         lines.append(f"  incl={float(incl):5.1f}  control max={entry['exact_vs_reference_incl']['max']:.2e}"
@@ -674,8 +716,6 @@ def parse_args(argv=None):
     parser.add_argument('--threads', type=int, default=None)
     parser.add_argument('--accum-frac', type=float, default=None,
                         help='measured accumulation fraction for the cost estimate')
-    parser.add_argument('--bootstrap', action='store_true',
-                        help='--diagnose: also recompute the 100-sample GH error bootstrap')
     parser.add_argument('--l24', action='store_true')
     parser.add_argument('--Q1', action='store_true')
     parser.add_argument('--suffix', default='incl_fan')
@@ -720,7 +760,7 @@ def main(argv=None):
         mod = load_harness(args, plan['reference'])
         report['context'], report['grid'] = rsm.static_context(mod)
         if args.mode == 'diagnose':
-            report['diagnose'] = diagnose(mod, plan, mod.alphah, mod.betah, args.bootstrap)
+            report['diagnose'] = diagnose(mod, plan, mod.alphah, mod.betah)
         elif args.mode == 'benchmark':
             report['benchmark'] = benchmark(mod, plan, mod.alphah, mod.betah)
         else:

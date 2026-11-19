@@ -1,60 +1,59 @@
 # Project status
 
-Rewritten at the end of every task; ≤60 lines. Update 2026-11-11: Devin work moves to fornax-dwarf
-(history migrated, see Next steps 3); inclination-fan driver is code only; stage-A rh refinement analysed.
+Rewritten every task; ≤60 lines. 2026-11-19 (fornax-dwarf): new-scheme local search code (§3q) ready; compact launch pending.
 
 ## Where the science stands
 
 - Free-Q L24 and spherical Q1 finalists at incl=90 (numbers in results/): historical minima do not
   calibrate IC noise; paired seeds favour free-Q, fixed points only (`results/logs/seed/…_20261026_081001/`).
-- Q profiles (seed-42 CRN, gh/rh/rho0 in the full box) analysed (`results/logs/qprofile/…_{20261029_111955,
-  20261102_145506}/`); budget-limited profiles give upper bounds on the minima, not a proven barrier.
-- Both local seed-42 searches are done (`results/logs/localpca/localpca_…_{20261104_134856,20261105_094229}/`):
-  the compact minimum is closed except gh=0 and lower Q is worse, while the near-spherical one ranks
-  clearly better at seed 42 but sits on gh=0/rh=30, a side seed 42 is known to favour.
-- Paired 20-seed scan of these two optima (gray): the near-spherical point stays better at every seed
-  and the seed-42 selection bias is small for both; gray differs from tycho at the bit level but shares
-  the IC stream (`results/logs/seed/seeds_multi_…_20261106_132732/NOTES.md`).
-- Cusp audit: fixed-gh=1 strongly disfavoured (rho0 bound-conditional), weak cusps form a shallow
-  plateau worse than the cores, frozen alpha=2 ≠ literal NFW (`results/logs/CUSP_ASSESSMENT_20261105.md`).
-- Free-alpha search completed: modest gain vs same-host alpha=2 control; high-alpha plateau reaches
-  the prior edge, gh/rh boundaries persist, no precise alpha determination; PCA retains alpha and
-  drops mostly gh (`results/logs/localpca/localpca_alpha_…_20261107_232859/NOTES.md`).
-- rh/beta profiles (full box, then stage-A local box): every beta branch still falls to the rh=30 edge;
-  stage A reproduces shared points bit-for-bit and does not beat the transplanted finalist at rh≥10
-  (`results/logs/rhprofile/rhprofile_…_{20261108_122200,20261110_131919}/NOTES.md`).
+- Q profiles: upper bounds on minima. Local seed-42 searches: compact closed except gh=0; near-spherical
+  better but on gh=0/rh=30, at all 20 paired seeds (`results/logs/{qprofile,localpca,seed}/`).
+- Cusp audit: gh=1 strongly disfavoured, weak cusps worse than cores (`results/logs/CUSP_ASSESSMENT_20261105.md`).
+- **Inclination**: legacy GH constraints change with the model incl (z-flip of `'t'`); rows at incl ≲ 88
+  scored against other data; incl=90 unaffected; doc 07 §2/§4 wrong (`results/logs/inclfan/NOTES.md`, Q34).
+- **GH errors** (production too): independent bootstrap noise of the doubled copy → errors too small (Q35);
+  fix alone (gh_id=3) barely moves penalties, ranking kept.
+- Free alpha: modest gain, high-alpha plateau at the prior edge, no precise alpha (`results/logs/localpca/…_20261107_232859/`).
+- rh/beta profiles + stage A: every beta branch falls to the rh=30 edge, no gain over the finalist (`results/logs/rhprofile/`).
 
 ## Code state
 
 - Production and CONTRACT unchanged; library/seed/git-results protocols remain as in §3d, §3g–§3h.
-- Q profile (§3i, DECISIONS 2026-10-28): seed-42 CRN, trust-region BO per Q in the full box, continuation
-  + Sobol/global starts, optional priors, isolated `qprofile_*` rows, `.npz` ≤ 3.5 (Q≠1), resume; `195cba8`.
-- Local PCA (§3j): full 4D TuRBO, local box, seed 42, checked priors, BoTorch preflight, resumable;
-  explicit starts before Sobol, fixed parameters via NAME=v:v. Free alpha (§3k): `--fit-alpha`,
-  alpha ∈ [0.5, 3], PCA 5→4, alpha in keys/metadata.
-- rh profiles (§3l, Q31): beta=3/4/7/10, 7 radii in existing bounds, full 4D nuisance PCA, no old
-  penalties; beta in keys/metadata/history, per-cell resume, budget extension; `5408074`.
-- Inclination fan (§3m, Q33, DECISIONS 2026-11-10): `py/run_incl_fan.py` + `tests/test_incl_fan.py`.
-  Stored `.npz` are unusable at another incl (projection sits inside `matrix_kinem`); the fan shares
-  potential/ICs/integration, gives every member the EXACT constraints of its own `axRZst(i)`, leaving
-  only E1 (stellar quadrupole in the potential) and E2 (IC basis). Reference member exact, grid
-  70–90°, rows isolated in `incl_fan_*.txt`; nothing has been run.
+- Q profile (§3i), local PCA (§3j: 4D TuRBO, starts, fixed parameters), free alpha (§3k: alpha ∈ [0.5, 3],
+  PCA 5→4), rh profiles (§3l, Q31: beta=3/4/7/10, 7 radii): seed-42 CRN, isolated histories, resumable.
+- Inclination fan (§3m, Q33/Q34): `run_incl_fan.py`, shared integration, exact per-member constraints; `--diagnose` only.
+- gh_id (§3n): gh0 bit-identical; `run_ghid{1,3}_reuse.py`, `run_ghid{2,4}_rebuild.py`, `ghcheck_*` rows,
+  uncommitted. 11-12: ranking depends on the data definition (`results/logs/ghcheck/NOTES.md`). gh3 (Q35) 11-13: ranking kept;
+  gh2/gh1 vs intTime 11-13: both rise (Q36). gh4 (model 'a') 11-15: converges, compact better (Q37).
+- Data symmetry (§3o): `--data-sym none|point|bi --model-sym`, Target gamma 0 (Q38), legacy identical;
+  `run_datasym_compare.py` 11-16 (i90 T100/1000, i70): with 'a' compact better for every data definition.
+  Geometry flags `--rings quantile`, `--r-max X|none`; sky-plane modes now use zero spatial PSF (`_psf0`), legacy unchanged.
+- IC-noise scan (§3o, 11-18, uncommitted): `run_datasym_compare.py --ic-seeds/--explicit-alpha/--control-report/
+  --summarize-seeds`, tests in `test_datasym_compare.py`; launcher `results/logs/icnoise/launch_icnoise_A25q_T200.sh`.
+- New-scheme local search (§3q, 11-19, committed driver): `run_local_pca.py` harness flags, `--int-time`,
+  `--save-all-libraries` (harness writes folded libraries), `--weight-temp`, seed-42 `--control-report`.
 
 ## Next steps (started by the user)
 
 1. Stage A done, stage B deferred. Next: Q32-A (J along the flat rh profile), optional paired seeds
    at rh=10/20/30 and a seeded Q scan near the Q≈0.99 cliff; Q32-B outer tracers.
 2. J-factor/mass comparison of near-spherical vs compact families; rh=30/gh=0 bounds; variable-alpha
-   J needs separate treatment; production frozen. Other incl: `run_incl_fan.py --diagnose` and
-   `--benchmark` on an AGAMA host (none locally), then Q33 before any `--fan` run for the paper.
+   J needs separate treatment; legacy incl<90 biased (Q34). Q39 mockcal 11-18: mixture removes the none
+   Upsilon bias, families not discriminated. Next: local searches of both families in the new scheme (Q37/Q38
+   candidate), **alpha free** (DECISIONS 11-18) — handoff `results/doc/HANDOFF_local_search_newscheme_20261118.md`.
+   Step 0 done 11-19 (`results/logs/icnoise/…_20261118_232854/NOTES.md`): seed-42 control bitwise (explicit
+   alpha=2 ≡ implicit), IC scatter of P small vs the family gap, Upsilon IC scatter negligible; the PCA
+   weight_temp must grow with the new penalty scale. Search code done 11-19 (§3q, DECISIONS 11-19). **Next (user):**
+   compact search, `results/logs/localsearch/launch_localsearch_compact_A25q_T200.sh` in tmux (header: DRY_RUN,
+   resume, stop); then the near-spherical search, then mock calibration of Δ/σ on the saved libraries.
 3. fornax-dwarf (`~gala`, `agamaBoTorch`): `TZ=Europe/Moscow`; taskset ≤8 cores / scope ≤44 GiB.
    Stop via `systemctl … kill --signal=TERM`: Ctrl-C inside `agama.orbit` exits 130 (state intact).
-   Devin there (DECISIONS 2026-11-11): history in `~gala/.local/share/devin/cli/sessions.db` (local copy
-   archive only); plans/summaries index: private `results/doc/SESSIONS.md`.
+   No `.venv-ai` here: run the mocked tests with `~/miniforge3/envs/agamaBoTorch/bin/python -m pytest`.
+   Devin history (DECISIONS 2026-11-11): `~gala/.local/share/devin/cli/sessions.db`; index `results/doc/SESSIONS.md`.
 
 ## Open questions
 
 Q15 (Upsilon Brent → production), Q16 (J weighting), Q17–Q19 (shards, `ic`/`inttime`, naming),
-Q20 (`pipefail`), Q23 (OpenMP wrap), Q32 (radial J/outer tracers), Q33 (orbit basis across incl) —
-see `questions_for_pi.md`. Decided (`DECISIONS.md`): Q21, Q22, Q28–Q31, TR bound, PCA std floor,
+Q20 (`pipefail`), Q23 (OpenMP wrap), Q32 (radial J/outer tracers), Q33 (orbit basis across incl),
+Q34 (incl-dependent data), Q35 (bootstrap of doubled copy), Q36 (intTime), Q37 (model 'a'), Q38 (Target gamma), Q39 (err_v in model LOSVD) — see `questions_for_pi.md`. Decided (`DECISIONS.md`): Q21, Q22, Q28–Q31, TR bound, PCA std floor,
 git sync, Q profile, local PCA, gray seeds, free alpha, stage-A rh refinement, incl fan scope.

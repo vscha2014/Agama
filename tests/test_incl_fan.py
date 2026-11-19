@@ -1,9 +1,10 @@
 """Inclination fan driver: plan, exactness of the per-inclination constraints, fan bookkeeping.
 
 No AGAMA, docker or cloud. The fan/diagnose/benchmark code paths run against a fake AGAMA whose
-Target reproduces the two properties the scheme relies on: an aperture mass depends on the
-PROJECTED axis ratio only, and the observed datacube is recovered by the inverse rotation. A
-fake that pairs the wrong density with the wrong beta therefore fails these tests.
+Target reproduces what the scheme depends on: an aperture mass depends on the PROJECTED axis
+ratio only, and -- as TargetLOSVD::addPoint with symmetry='t' -- every point is binned together
+with its z-flipped copy, so the observed constraints change with the inclination exactly as the
+real ones do. A fake pairing the wrong density, beta or data with a member fails these tests.
 """
 import json
 import importlib.util
@@ -57,7 +58,7 @@ class FakePotential:
 
 
 class FakeTarget:
-    """Aperture masses follow the projected axis ratio; the datacube inverts the rotation."""
+    """Aperture masses follow the projected axis ratio; points are binned with their z-flip."""
     NBINS = 4
     NAPER = 25
 
@@ -68,6 +69,11 @@ class FakeTarget:
     def __len__(self):
         return self.size
 
+    def project(self, points):
+        sky = points[:, 1] * math.cos(self.beta) + points[:, 2] * math.sin(self.beta)
+        line_of_sight = -points[:, 4] * math.sin(self.beta) + points[:, 5] * math.cos(self.beta)
+        return sky, line_of_sight
+
     def __call__(self, argument):
         if isinstance(argument, FakeDensity):
             if self.kind == 'density':      # intrinsic grid: no projection involved
@@ -76,17 +82,19 @@ class FakeTarget:
             return numpy.array([q**(k + 1) for k in range(self.NAPER)])
         points, weights = argument
         points = numpy.asarray(points, dtype=float)
-        line_of_sight = -points[:, 4] * math.sin(self.beta) + points[:, 5] * math.cos(self.beta)
-        sky = points[:, 1] * math.cos(self.beta) + points[:, 2] * math.sin(self.beta)
+        flipped = points * numpy.array([1., 1., -1., 1., 1., -1.])   # (x, y, -z, vx, vy, -vz)
         cube = numpy.zeros((self.NAPER, self.NBINS))
-        for index, (value, position, weight) in enumerate(zip(line_of_sight, sky, weights)):
-            cube[index % self.NAPER, index % self.NBINS] += weight * (value + position)
+        for copy in (points, flipped):
+            sky, line_of_sight = self.project(copy)
+            for index, (value, position, weight) in enumerate(zip(line_of_sight, sky, weights)):
+                cube[index % self.NAPER, index % self.NBINS] += 0.5 * weight * (value**2 + position)
         return cube.reshape(-1)
 
 
 class FakeDataset:
-    def __init__(self, target, density, beta):
+    def __init__(self, target, density, beta, ghm_val=None, ghm_err=None):
         self.target, self.density, self.beta = target, density, beta
+        self.ghm_val, self.ghm_err = ghm_val, ghm_err
         self.num_bsplines = FakeTarget.NBINS
         self.cons_val = numpy.linspace(1.0, 2.0, len(target))
         self.cons_err = numpy.full(len(target), 0.1)
@@ -99,7 +107,8 @@ class FakeSchwarzlib:
 
     @staticmethod
     def KinemDatasetGH(density, tolerance, ghm_val, ghm_err, apertures, gridx, gridy, **params):
-        return FakeDataset(FakeTarget('losvd', params['beta']), density, params['beta'])
+        return FakeDataset(FakeTarget('losvd', params['beta']), density, params['beta'],
+                           numpy.array(ghm_val), numpy.array(ghm_err))
 
     @staticmethod
     def ghMomentsErrors(degree, gridv, values, errors, ghorder):
@@ -168,8 +177,7 @@ class FakeModule:
         self.gridv = numpy.linspace(-25, 25, 51)
         self.degree, self.ghorder, self.n_boot = 2, 6, 3
         self.ind = (1, 2, 6, 7, 8, 9)
-        self.ghm_val_P21 = numpy.ones((25, 10))
-        self.ghm_err_P21 = numpy.ones((25, 10))
+        self.vscale = 2.0
         self.intTime, self.alphah, self.betah = 100.0, 2.0, 3
         self.EXP_ID, self.GEOM_HASH = 'd1_nb250_gh0_ser0', 'geom1234'
         self.hostname_proc = f'testhost_{self.EXP_ID}_p0'
@@ -184,27 +192,18 @@ class FakeModule:
         self.xy_a2vleP_P21['vl'] = numpy.linspace(-3, 3, n_stars)
         self.prob_P21 = numpy.ones(n_stars)
         self.err_P21 = numpy.full(n_stars, 0.5)
-        self.datacube_P21 = self._observed_cube()
-        self.ghm_moments_P21 = self.agama.ghMoments(degree=2, gridv=self.gridv,
-                                                    matrix=self.datacube_P21, ghorder=6)
-
-    def _observed_cube(self):
-        target = fan.aperture_target(self, self.incl)
-        xv = numpy.zeros((len(self.xy_a2vleP_P21), 6))
-        beta = math.radians(self.incl)
-        xv[:, 0] = self.xy_a2vleP_P21['x']
-        xv[:, 1] = self.xy_a2vleP_P21['y_'] * math.cos(beta)
-        xv[:, 2] = self.xy_a2vleP_P21['y_'] * math.sin(beta)
-        xv[:, 4] = -self.xy_a2vleP_P21['vl'] * math.sin(beta)
-        xv[:, 5] = self.xy_a2vleP_P21['vl'] * math.cos(beta)
-        return target((xv, self.prob_P21)).reshape(len(self.sectAPP), -1)
+        # The harness arrays, built the way the harness builds them at its own inclination.
+        observed = fan.observed_constraints(self, incl)
+        self.datacube_P21 = observed['datacube']
+        self.ghm_val_P21, self.ghm_err_P21 = observed['ghm_val'], observed['ghm_err']
 
     def solve_orbit_library(self, Upsilon, mats, datasets, rhs, pen_cons, pen_reg, mult):
         tag = float(numpy.asarray(mats[1])[0, 0])
         beta_deg = math.degrees(datasets[1].beta)
         axis = datasets[1].density.axisRatioZ
         self.solves.append(dict(tag=tag, beta_deg=beta_deg, axis_ratio_z=axis,
-                                upsilon=float(Upsilon), density_tag=float(numpy.asarray(mats[0])[0, 0])))
+                                upsilon=float(Upsilon), density_tag=float(numpy.asarray(mats[0])[0, 0]),
+                                ghm_val=datasets[1].ghm_val))
         target_upsilon = 0.4 + 0.002 * beta_deg
         return (Upsilon - target_upsilon)**2 + 0.01 * tag, 0.01
 
@@ -283,11 +282,21 @@ def test_dry_run_is_stdlib_only_and_creates_nothing(tmp_path):
 # --------------------------------------------------------------------------
 def test_each_member_gets_the_exactly_deprojected_density_and_its_own_projection():
     mod = FakeModule()
+    ind = list(mod.ind)
     for incl in GRID:
         density_dataset, kinem_dataset = fan.build_datasets(mod, incl)
         assert kinem_dataset.beta == pytest.approx(math.radians(incl))
         for dataset in (density_dataset, kinem_dataset):
             assert dataset.density.axisRatioZ == pytest.approx(fan.axis_ratio_z(incl))
+        # Observations symmetrised at the member's own inclination, as the harness would do.
+        expected = fan.observed_constraints(mod, incl)
+        numpy.testing.assert_array_equal(kinem_dataset.ghm_val, expected['ghm_val'][:, ind])
+        numpy.testing.assert_array_equal(kinem_dataset.ghm_err, expected['ghm_err'][:, ind])
+    # The harness member reuses the harness arrays themselves (bit-identical evaluation).
+    harness = fan.build_datasets(mod, 80.0)[1]
+    numpy.testing.assert_array_equal(harness.ghm_val, mod.ghm_val_P21[:, ind])
+    other = fan.build_datasets(mod, 70.0)[1]
+    assert numpy.abs(other.ghm_val - harness.ghm_val).max() > 1e-6
     # The harness inclination must not leak into a member built for another one.
     assert fan.kinem_params(mod, 70.0)['beta'] == pytest.approx(math.radians(70.0))
     assert mod.kinemParams2['beta'] == pytest.approx(math.radians(80.0))
@@ -303,13 +312,21 @@ def test_aperture_mass_control_is_zero_only_when_shape_and_projection_match():
     assert report['n_apertures'] == len(mod.sectAPP)
 
 
-def test_observed_constraints_do_not_depend_on_inclination():
-    mod = FakeModule()
-    report = fan.check_observables(mod, GRID)
-    assert all(entry['datacube']['max'] < 1e-12 and entry['gh_moments']['max'] < 1e-12
-               for entry in report['per_incl'].values())
-    boot = fan.check_observables(mod, [70.0], bootstrap=True)['per_incl']['70']
-    assert 'gh_val' in boot and 'gh_err' in boot
+def test_z_flip_makes_the_observed_constraints_depend_on_inclination():
+    mod = FakeModule(incl=90.0)
+    star = numpy.array([[0.3, 0.0, 0.5, 0.0, -2.0, 0.0]])    # placed at incl=90: (x, 0, y_, 0, -vl, 0)
+    target = fan.aperture_target(mod, 90.0)
+    sky, velocity = target.project(star * numpy.array([1., 1., -1., 1., 1., -1.]))
+    assert sky[0] == pytest.approx(-0.5) and velocity[0] == pytest.approx(2.0)   # plain mirror at 90
+    report = fan.check_observables(mod, [70.0, 80.0, 89.0, 90.0])
+    shift = {k: v['shift'] for k, v in report['per_incl'].items()}
+    assert shift['90'] == 0.0 and report['self_check']['max_abs_dval'] == 0.0
+    assert report['self_check']['datacube']['max'] == 0.0
+    assert shift['70'] > shift['80'] > shift['89'] > 0      # grows away from edge-on
+    entry = report['per_incl']['70']
+    assert set(entry['shift_per_moment']) == set(fan.GH_NAMES)
+    assert entry['shift'] == pytest.approx(sum(entry['shift_per_moment'].values()))
+    assert report['harness_incl'] == 90.0
 
 
 def test_potential_check_measures_only_the_stellar_shape_difference():
@@ -339,6 +356,10 @@ def test_one_integration_feeds_every_inclination_with_its_own_matrix(tmp_path):
     assert pairs == {(incl, float(index)) for index, incl in enumerate(GRID, start=1)}
     assert {s['density_tag'] for s in mod.solves} == {0.0}
     assert all(s['axis_ratio_z'] == pytest.approx(fan.axis_ratio_z(s['beta_deg'])) for s in mod.solves)
+    # ...and against the observations symmetrised at its own inclination.
+    for s in mod.solves:
+        expected = fan.observed_constraints(mod, round(s['beta_deg'], 6))['ghm_val'][:, list(mod.ind)]
+        numpy.testing.assert_array_equal(s['ghm_val'], expected)
     members = report[0]['members']
     assert {k: m['exact'] for k, m in members.items()} == {'70': False, '80': True, '90': False}
     # The fake minimum moves with inclination, so the members are genuinely different fits.

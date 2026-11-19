@@ -790,3 +790,187 @@ Details and the per-item behaviour: `harness/orblib_exp.md` §3a.
   (alpha at its upper bound, not converged). No bound, aperture or production change follows.
 - **Next** | Stage B stays deferred. Recommended follow-ups are recorded in STATUS (Q32-A J along the
   profile; optional paired seeds and a Q scan near Q≈0.99); none is started without a user request.
+
+## 2026-11-11 — Fan stage-0 diagnostics: observed data depend on incl; driver corrected (agent)
+
+- **Run** | User ran `run_incl_fan.py --diagnose --l24` on fornax-dwarf (m0/m1 finalists, grid
+  70–90, reference 80); agent re-ran it after the fix. No orbits, no penalties; private
+  `results/logs/inclfan/NOTES.md`, REGISTRY row.
+- **Finding** | The 2026-11-10 premise "observations do not depend on `incl`" (doc 07 §2) is
+  false for the current code: with `symmetry='t'` `TargetLOSVD::addPoint` bins every observed
+  star together with its z-flip, which lands at `(x, y_ cos 2i)` with velocity `-vl cos 2i`.
+  The observed dispersion falls with `incl`; in penalty units the data change is large at
+  70–80°, comparable with the best penalty at 85° and negligible only near edge-on.
+  `incl = 90` results are unaffected. Production is identical. Doc 07 annotated; CONTRACT
+  untouched — PI question Q34 (recommended: bin the data in the edge-on placement).
+- **Driver fix** | `faf535d` gave every fan member the harness (reference-incl) data. Now
+  `observed_constraints()` rebuilds `ghm_val/ghm_err` per member exactly as the harness would
+  (seed-42 bootstrap; harness member keeps the harness arrays); D4 reports the shift in penalty
+  units with a self-check (passed: zero difference at the harness inclination); `--bootstrap`
+  removed. Mock Target now applies the z-flip; 22 tests pass.
+- **Other checks** | Aperture-mass control at quadrature level (pipeline sound). E1 grows away
+  from the reference and is larger for the low-density extended halo; a two-reference fan is
+  preferable for 70–90. Small compared with the data effect at every `incl ≠ 90`.
+
+## 2026-11-12 — gh_id variants of the observed GH data and two check drivers (user request)
+
+- **gh_id** | The reserved `--gh-id` now selects the data definition (Q34/Q35):
+  0 nominal (unchanged, verified bit-identical to HEAD on real AGAMA: cube, GH values/errors,
+  constraints, GEOM_HASH, evaluation context); 1 observational Target `symmetry='n'` + paired
+  bootstrap noise of the doubled copy, model Targets `'t'` (gh_id=0 libraries valid, same key);
+  2 as 1 with model Targets `'n'` (own `orblib_key` marker, library storage refused). Diagnostic
+  only; CONTRACT and production keep gh_id=0 until Q34/Q35 are answered.
+- **Drivers** | `run_ghid1_reuse.py` (existing libraries, integration blocked, gh_id=0 control
+  on the same library) and `run_ghid2_rebuild.py` (fresh integration at the row's IC seed, not
+  stored), shared code in `ghid_check.py`; isolated `ghcheck_*` histories under their gh_id.
+- **Points (user)** | Best near-spherical with any alpha and the best point of the compact
+  minimum, selected at run time from the seed-42 l24 `search.tsv` tables (frozen beta). The
+  compact library was built on tycho (other `GEOM_HASH`); it is used on another host only with
+  `--allow-foreign-geometry`, the gh_id=0 control measuring the offset.
+- **Not run** | No evaluation yet; only the no-orbit verification (private
+  `results/logs/ghcheck/verify_20261112.{py,log}`).
+
+## 2026-11-13 — gh_id=3: Q35 alone (user request, follow-up 1 of the gh_id checks)
+
+- **Why** | gh_id=1/2 changed the data symmetrisation and flipped or blew up the family ranking;
+  the article-relevant question is whether the gh_id=0 ranking survives the bootstrap fix only.
+- **What** | `GH_VARIANTS[3] = ('t','t',True)`: data Target and model Targets `'t'`, paired noise of
+  the doubled copy. No-orbit check on real AGAMA: datacube and GH values bit-identical to gh_id=0,
+  errors larger (as in Q35), same `orblib_key`, own evaluation context. Driver
+  `run_ghid3_reuse.py` = mode reuse with gh_id=3 (stored libraries, integration blocked, gh_id=0
+  control). Prepared, not run.
+- **Run (2026-11-13, user)** | `run_ghid3_reuse.py` on both finalists: penalties barely change, the
+  near-spherical family stays better with a slightly smaller gap, Upsilon essentially unchanged.
+  The earlier expectation (penalty ÷ squared error factor) is refuted: re-solved residuals grow
+  with the errors (regularisation-limited fit). Q35 text corrected; numbers private
+  (`results/logs/ghcheck/NOTES.md`).
+
+## 2026-11-13 — gh_id=2 vs integration time (user request, follow-up 2 of the gh_id checks)
+
+- **Question** | Is the gh_id=2 gain of the near-spherical model (unsymmetrised library absorbs the
+  major-axis asymmetry of the 'n' data, the compact one does not) physical, or an artefact of
+  incomplete phase mixing: nearly planar orbits precessing slowly (rate ∝ potential flattening)
+  that are not z-symmetric within intTime=100 Tcirc?
+- **Prepared** | `run_ghid2_rebuild.py --int-times …` (objective's `intTime`, recorded and checked),
+  `--with-gh1` (the 't' model on the same ICs as the floor reference), `--family`. Planned run:
+  near-spherical, intTime 100/300/1000, gh2 and gh1 → 6 integrations, cost ∝ intTime. Prediction
+  of the artefact hypothesis: gh2 rises with intTime towards the gh1 level, gh1 stays flat;
+  T=100 must reproduce the 2026-11-12 values. Libraries are never saved at intTime ≠ 100.
+- **Run (2026-11-13, user)** | Near-spherical, intTime 100/300/1000, gh2 and gh1 on identical ICs
+  (T=100 reproduces the earlier values). gh2 rises steeply with intTime and is not converged at
+  1000 Tcirc → its advantage is largely incomplete phase mixing (hypothesis supported). gh1 —
+  the symmetrised model — rises too, so the penalty of the standard library depends on intTime.
+  Numbers private (`results/logs/ghcheck/NOTES.md`); PI question Q36.
+
+## 2026-11-15 — gh_id=4: model Targets 'a' vs integration time (user request, Q36-D)
+
+- **Why** | The potential is axisymmetric, the model Targets use `'t'` (no azimuthal averaging of
+  the recorded points); `reference.tex` asks the Target symmetry to match the potential. Q36-D
+  hypothesis: `'a'` removes the finite-time graininess behind the intTime dependence of Q36.
+- **What** | `GH_VARIANTS[4] = ('t','a',True)`: observed data as gh_id=3 (data Target `'t'`, paired
+  noise of the doubled copy), model Targets `'a'`; own matrices (`_msym-v1_a` key marker,
+  `--save/--reuse/--stream-orblib` refused), own history id/evaluation context. Driver
+  `run_ghid4_rebuild.py` (mode rebuild, gh_id=4); `--with-t-model` (alias `--with-gh1`) adds the
+  't' model with the same data (gh_id=1 for 2, 3 for 4). Not an approved definition.
+- **Run (2026-11-15, started by the assistant on user request)** | both finalists, intTime
+  100/300/600/1000, 8 fresh seed-42 integrations, nothing stored, ≈2 h. First point
+  (near-spherical, T=100): with the same data and ICs the `'a'` model fits far worse than the
+  `'t'` model — the near-spherical fit quality relies on orbit contributions that are not
+  azimuthally mixed. Numbers private (`results/logs/ghcheck/NOTES.md`).
+- **Result (all 8 rows, status ok)** | With `'a'` the penalty converges ≈ 1/intTime (little change
+  beyond 300 Tcirc): Q36-D confirmed. Both finalists fit much worse than with `'t'`; the ranking
+  of the two points reverses (compact better) at every intTime; the near-spherical Upsilon rises.
+  The near-spherical preference of the `'t'` searches is, for these points, a non-equilibrium
+  artefact (orbits not mixed in azimuth). PI question Q37 (adopt `'a'` for model Targets).
+
+## 2026-11-15 — sky-plane data symmetrisation: design choices (user, plan stage)
+
+- **Context** | Applying `symmetry='t'` to observed stars places them at an assumed depth/velocity
+  direction and reflects them in intrinsic axes; the images are exact only at incl=90 (Q34). The
+  admissible symmetries of the projected LOSVD follow without unknown coordinates: point symmetry
+  P (-u,-w,-v) for any point-symmetric model; for an axisymmetric, z-symmetric, phase-mixed model
+  additionally (-u,w,-v) and (u,-w,v) at any inclination (bi-symmetry).
+- **Found** | The LOSVD Target uses `gamma=gamma2`, which rotates the already posang-rotated data
+  back to east/north: apertures (built in the major-axis frame) are applied 47.7° off the galaxy
+  axes, with very uneven star counts (harness and production; data and model consistent). Q38.
+- **Decided (user)** | new data modes use Target `gamma=0`; the folded modes keep ≈25 apertures
+  (n_bin of real stars chosen accordingly); the old data processing (`'t'` + doubling, gamma2)
+  stays in the experimental harness only as an explicit legacy/control mode. Production frozen.
+
+## 2026-11-15 — sky-plane data symmetrisation implemented (user request "выполняй")
+
+- **What** | Harness `--data-sym none|point|bi` + `--model-sym t|a|n` (+ `--n-apertures`, default
+  25) and `--target-gamma posang|zero`; `'t'` is no longer used for the observed stars in the new
+  modes (data Target `'n'`, each star once, apertures in the fold region, mirror images + one fold
+  operator for data and model, Target gamma 0). Legacy (default) is bit-identical and stays as
+  the control. `dsym_code` metadata + `intTime` now checked on local reuse. Driver
+  `run_datasym_compare.py` (one shared integration per point/intTime for all variants). Harness
+  doc §3o; tests `test_datasym.py`, `test_datasym_compare.py`.
+- **Verified without orbits** | legacy identical; 25 apertures; exact image folding of the
+  Sersic aperture masses and of the velocity axis; bi data identical at incl 70/90; at incl 90 the
+  legacy `'t'` data equal the bi fold, at 70 not. Not an approved scoring definition (Q37/Q38).
+- **Runs (2026-11-16, both finalists, seed 42, shared integration)** | incl 90 at intTime 100 and
+  1000, incl 70 at 100; numbers private (`results/logs/ghcheck/NOTES.md`). Controls reproduce the
+  gh3/gh4 values bit-for-bit. With model `'a'` the compact point is better under every data
+  definition and the penalty is converged in intTime; the near-spherical preference survives only
+  in the production-like combination (legacy data, misaligned apertures, `'t'` model, intTime
+  100). Point-folded data carry a halo- and intTime-independent excess over the bi-folded data
+  (their non-bisymmetric part; significance needs a noise calibration). The new data are identical
+  at incl 70 and 90; legacy data at 70 have a markedly lower velocity dispersion (z-flipped copies
+  carry −vl·cos 2i), biasing Upsilon low — legacy incl<90 results are biased (Q34).
+
+## 2026-11-16 — aperture geometry flags for the folded data modes (user request)
+
+- **Decided (user)** | add `--r-max X|none`, an equal-weight ring rule (`--rings quantile`) and use
+  `--n-apertures` for an aperture-count scan; experimental harness only, defaults unchanged
+  (legacy rejects the new flags; r_max = 2.1 stays the CONTRACT value until the PI decides).
+- **Why** | the 1000-pixel limit that motivated r_max = 2.1 lives in
+  `schwarzlib.makeGridForTargetLOSVD`, which the harness never calls (explicit non-uniform grid);
+  the greedy ring rule leaves uneven outer apertures (bi/25: 64–169 stars vs 113).
+- **Prepared, not run** | scan bi + model `'a'`, 12/25/50 equal-weight apertures, both finalists,
+  incl 90, one shared integration, greedy Ba as the control (harness doc §3o); user: intTime 200
+  and every variant library saved (driver `--save-orblib`, smoke test of the save path first).
+- **Run (2026-11-17)** | scan done (numbers private, `results/logs/ghcheck/NOTES.md`): the family
+  ranking is the same at 12, 25 and 50 apertures; equal-weight rings at 25 lower the penalty
+  slightly without changing the gap or Upsilon; at 50 apertures (~57 stars) the GH fit shows a
+  small-N bias (lower sigma and Upsilon). 25 apertures remain the working choice.
+
+## 2026-11-17 — mock-data calibration prepared (user request; not run)
+
+- **Decided (user)** | experiments E1 (perfect-model penalty at 12/25/50 apertures, Upsilon
+  bias), E2 (family discrimination), E3 (point vs bi excess); 100 mocks per truth for 25
+  apertures and E3, 50 for 12/50; truth = Ba-A25-q fit of the real data with the model LOSVD on
+  the A50 cells of the same integration (no new integration for E1/E2).
+- **Implemented** | `py/run_mock_calibration.py` (harness doc §3p), `tests/test_mock_calibration.py`,
+  local launcher `results/logs/mockcal/launch_mockcal.sh` (E3 integration, prepare with controls,
+  smoke, parallel shards, summary). Harness and production unchanged.
+
+2026-11-18 — PI: use zero spatial PSF for the new experimental sky-plane calculations (Ba).
+Recompute rather than reuse 10 pc libraries; retain the legacy control and frozen production.
+
+2026-11-18 — PI (Q39, experimental harness only): `mixture` is the sky-plane default.
+Use membership-weighted per-aperture velocity error kernels after Upsilon scaling in both
+scoring paths. Keep intrinsic orbit libraries reusable across scoring modes, keep `none`
+as control and keep legacy/production unchanged. No inference on Upsilon or J until refits.
+
+2026-11-18 — User: re-run the mock calibration with spatial psf=0 and mixture scoring before any
+Upsilon/J inference. Truth = mixture fit of the real data (Ba-A25-q, intrinsic A50 LOSVD of the same
+integration), one measurement error per mock star, E1/E2/E3 as before plus E1N (paired `none` refit of
+the A25 E1 mocks). New libraries only (old 10 pc scans are incompatible); launch left to the user.
+
+2026-11-18 — User: in the local searches of the new scheme (Ba-A25-q, psf0, mixture, T200) alpha is
+**free in both families** (`--fit-alpha`, alpha ∈ [0.5, 3]); this answers the alpha question of the
+local-search handoff. Before any search code, measure the IC noise of the penalty (handoff §5 step 0):
+the two Ba-A25-q finalists with explicit alpha (compact 2.0, nearsph 2.937), seeds 42 (control: must
+reproduce `report_pair.json` bitwise) and 1–20, seed-major, one target Ba-A25-q, no libraries saved
+(`run_datasym_compare.py --ic-seeds`, harness doc §3o). The search-code changes (handoff §4) and the
+PCA weight/threshold choices follow from the measured scatter in a separate plan. Launch left to the user.
+
+2026-11-19 — User (new-scheme local search, compact family first): free-alpha TuRBO search (`--fit-alpha`,
+PCA 5→4) in Ba-A25-q / psf0 / mixture / intTime 200 / CRN seed 42 in the extended box Q 0.18–0.36,
+gh 0–0.3, rh 1–8, rho0 30–120, alpha 0.5–3 (inside `bounds_original`); budget 60 = 1 initial (the compact
+finalist with alpha 2.0, which is also the bitwise control against `report_pair.json`) + 16 Sobol + 43 TuRBO;
+PCA weight temperature 0.3 (scaled to the measured IC noise), `improve_rel`/`cutoff_start` unchanged; the
+library of every evaluation is saved (by the harness, folded) for the later mock calibration of Δ and σ.
+Driver options: harness doc §3q. Code and tests committed separately; launch left to the user (private
+tmux launcher in `results/logs/localsearch/`). The near-spherical search follows separately.

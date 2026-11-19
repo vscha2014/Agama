@@ -876,7 +876,7 @@ remain unchanged. No previous alpha/beta penalty is imported.
   top rh edge does not demonstrate a data-constrained upper J. No J calculation
   or change to the frozen J definitions is part of this driver.
 
-## 3m. Inclination fan (`run_incl_fan.py`, diagnostic, nothing run yet)
+## 3m. Inclination fan (`run_incl_fan.py`, diagnostic; stage-0 `--diagnose` run 2026-11-11)
 
 - Why a stored library cannot be reused at another inclination: `TargetLOSVD::addPoint`
   applies the `(alpha,beta,gamma)` rotation during integration and `finalizeDatacube`
@@ -885,16 +885,24 @@ remain unchanged. No previous alpha/beta penalty is imported.
   integration — `orbit_s ≈ 400 s` against `solveOpt total ≈ 11 s` per model.
 - Scheme: one `agama.orbit` with `[DensitySphHarm] + [LOSVD(beta_i) for i in grid]`, then one
   Upsilon search per member on the shared density matrix and that member's kinematic matrix.
-  Per-inclination datasets are built with the **exact** `axRZst(i)`, so aperture masses and
-  `DensityDataset.cons_val` are exact; the observations do not depend on `incl` at all.
+  Per-inclination datasets get exactly what the harness would use at that inclination:
+  aperture masses and `DensityDataset.cons_val` from the exact `axRZst(i)`, and the observed
+  GH data recomputed by `observed_constraints()` (harness star table, Target and seed-42
+  bootstrap; the harness member keeps the harness arrays). The data are **not**
+  `incl`-invariant: with `symmetry='t'` the Target bins every star with its z-flip, which
+  lands at `(x, y_ cos 2i)` with velocity `-vl cos 2i` (a mirror only at 90) — Q34, doc 07.
   Remaining approximations: E1 stellar quadrupole in the potential, E2 IC sampling density
   (a basis choice). The reference member is an exact model; the others are not (Q33).
-- Modes: `--dry-run`/`--summarize` (stdlib only, run on the host), `--diagnose` (checks
-  D0 shape table, D1 aperture masses — exact-vs-exact is a pipeline control that must be
-  zero because `q_proj = q_ap` for every `incl`, D2 intrinsic constraints, D4 observational
-  invariance, and the E1 force/v_circ bound; **no orbits**), `--benchmark` (marginal time,
-  dtype and memory of an extra LOSVD target at small `--num-orbits`, plus bit-identity of
-  the first target), `--fan` (one integration per model row).
+- Modes: `--dry-run`/`--summarize` (stdlib only, run on the host), `--diagnose` (D0 shape
+  table; D1 aperture masses — exact-vs-exact is a pipeline control, zero up to quadrature
+  (~1e-6) because `q_proj = q_ap` for every `incl`; D2 intrinsic constraints; D4 shift of the
+  observed data vs the harness inclination in penalty units, `Σ((Δval)/err)²`, with a
+  self-check that must reproduce the harness arrays; the E1 force/v_circ bound; **no
+  orbits**), `--benchmark` (marginal time, dtype and memory of an extra LOSVD target at
+  small `--num-orbits`, plus bit-identity of the first target), `--fan` (one integration per
+  model row).
+- fornax-dwarf: `conda activate agamaBoTorch`, run from `~/Agama/py` with `taskset -c 0-7`,
+  outputs under `../results/logs/inclfan/`; `--diagnose --l24` with two models takes minutes.
 - Isolation: the harness is imported through the existing `diagnostic=` hook contract only
   for its static state; storage must be disabled (`--save-orblib`/`--reuse-orblib` are never
   passed and an enabled store is refused). Rows go to `incl_fan_<host_proc>_i<ref>.txt`,
@@ -903,8 +911,239 @@ remain unchanged. No previous alpha/beta penalty is imported.
 - Cost model: `fan_s = orbit_s*(1+(K-1)*f) + K*solve_s`; `f` is unknown until `--benchmark`
   and `--dry-run` refuses to quote a speedup without it. Memory: +0.52 GB per extra target
   (float32, 100k orbits, 25 apertures x 52 b-splines), so large K trades workers for members.
-- Not done yet: the paired exact-vs-fan pilot that would turn E1+E2 into a number
-  (≥ 10 IC seeds per configuration against the IC scatter sd 0.019–0.044).
+- Not done yet: `--benchmark`, and the paired exact-vs-fan pilot that would turn E1+E2 into a
+  number (≥ 10 IC seeds per configuration against the measured IC scatter); both wait for Q34.
+
+## 3n. gh_id: definitions of the observed GH data (Q34/Q35, diagnostic; DECISIONS 2026-11-12)
+
+- `--gh-id` (harness) selects `GH_VARIANTS[gh_id] = (DATA_SYMMETRY, MODEL_SYMMETRY, PAIRED_BOOT)`:
+  `0 = ('t','t',False)` nominal, bit-identical to the code before gh_id existed;
+  `1 = ('n','t',True)` the Target that bins the **observations** has `symmetry='n'` and the
+  bootstrap perturbs the doubled copy `(-X,-Y,-vl)` by minus the original's deviate, model
+  Targets (`kinemParams2` → `KinemDatasetGH`) stay `'t'`; `2 = ('n','n',True)` as 1, model
+  Targets `'n'` too; `3 = ('t','t',True)` (2026-11-13) data binned as in 0, only the paired
+  noise (Q35 alone: GH values identical to 0, errors larger); `4 = ('t','a',True)` (2026-11-15,
+  Q36-D) data as 3, model Targets `'a'` (random azimuth per recorded point + bi-symmetric images,
+  the symmetry of the axisymmetric potential). Not an approved definition:
+  CONTRACT and production keep gh_id=0.
+- Pairing: the star table carries `src` (row of the filtered P21) and `sgn` (+1 original,
+  −1 copy); `bootstrap_velocity_noise()` draws one deviate per star and bootstrap realisation.
+  gh_id=0 keeps one deviate per row (the old draw). gh_id 1 and 2 have identical data.
+- Libraries: the `.npz` keep only the model side, so gh_id=1 and 3 reuse gh_id=0 libraries (same
+  key). gh_id=2 and 4 change `matrix_kinem`: `orblib_key` adds a `_msym-v1_<n|a>` marker and
+  `--save-orblib/--reuse-orblib/--stream-orblib` are refused (the metadata do not record the
+  model symmetry). History ids carry `gh<N>`, so pools never mix gh_ids.
+- Drivers (run from `py/`, `conda activate agamaBoTorch`, `taskset -c 0-7`): `run_ghid1_reuse.py`,
+  `run_ghid3_reuse.py`, `run_ghid2_rebuild.py` and `run_ghid4_rebuild.py`, thin wrappers of
+  `ghid_check.py` (`MODES`: reuse accepts gh_id 1/3, rebuild gh_id 2/4). Points: the best
+  near-spherical (Q ≥ 0.8, any alpha) and the best compact (Q ≤ 0.5) row with IC seed 42 and
+  frozen beta of the l24 `search.tsv` tables under `../results/logs`; `--dry-run` (stdlib)
+  prints them and where their libraries are (`--library-dir`, default `orblib`, `orblib_tycho`).
+  - reuse (gh_id=1 or 3): validates the library (physics key, metadata, matrix shapes), symlinks
+    it under the local name into an isolated store (`orblib_ghcheck/…`), blocks `agama.orbit`, and
+    evaluates a gh_id=0 control and gh_id=1/3 on the same library. A library from another host
+    has another `GEOM_HASH` (bit-level differences of the aperture vertices; grids and sector
+    summaries print identically) and needs `--allow-foreign-geometry`; the control shows the
+    cross-host offset.
+  - rebuild (gh_id=2 or 4): fresh integration with `agama.setRandomSeed(<row seed>)` first (the IC
+    stream of the stored library), nothing stored; ICs are compared with a local copy of the
+    stored library when there is one. `--int-times 100,300,1000` repeats every point per
+    integration time (passed to the objective as `intTime`, in Tcirc; checked against the
+    history record; ICs do not depend on it), `--with-t-model` (alias `--with-gh1`) adds the
+    `'t'` model with the same data and ICs (`T_COMPANION`: gh_id=1 for 2, 3 for 4; not stored),
+    `--family nearsph|compact|both`. Results are keyed `gh<N>_T<intTime>` with deltas
+    `gh<N>_minus_gh<companion>_T<intTime>`. The `'a'` Target records twice as many images: an
+    integration takes ~1.8× longer than with `'t'`/`'n'` (~175 s per 100 Tcirc at 8 threads). Never save libraries with
+    intTime ≠ 100: neither the key nor the reuse check of the harness contains intTime.
+  - Rows: `ghcheck_<hostname_proc>.txt` in the state directory (default
+    `../results/logs/ghcheck/<mode>_gh<N>_<stamp>/`), matched by no pool glob — rows with an
+    explicit alpha must not enter an alpha=2 pool. Report `report_ghcheck.{json,txt}` with the
+    data change vs gh_id=0 (shift, error ratio), penalties and deltas to the reference row.
+
+## 3o. Data symmetrisation in the sky plane (`--data-sym`, `--model-sym`, `--target-gamma`; DECISIONS 2026-11-15)
+
+Since 2026-11-18 the sky-plane modes (`none`, `point`, `bi`) use zero spatial PSF for both
+observations and orbit targets, including projected Sersic aperture masses. Their history tag
+includes `_psf0` and their geometry hash changes; old 10 pc libraries are not interchangeable.
+Legacy retains 0.01 kpc for reproduction; the velocity PSF is unchanged.
+
+Velocity measurement errors are a **scoring** convention (`--velocity-errors mixture|none`).
+Sky-plane modes default to `mixture`; legacy only supports `none`. `Target.velpsf` remains zero:
+the observed GH/bootstrap and stored orbit coefficients are unchanged. Each aperture gets the
+normalised mixture of its member stars' Gaussian errors (`prob` weights, already in internal
+velocity units). This assumes the kernel is independent of intrinsic velocity within the aperture.
+The forward operator scales the intrinsic spline by sqrt(Upsilon), broadens in observer units
+using a zero-padded linear convolution and projects onto the observation grid, without
+renormalising out-of-window flux. It is applied in the observed GH basis for solveOpt and
+in the best-fit GH basis for the final penalty; aperture mass uses intrinsic coefficients.
+Mock truth sampling remains intrinsic plus one measurement error. Prepare's mixture C1 truth
+controls include per-aperture window loss and mass in the outer source intervals; the latter
+does not estimate missing flux outside the recorded orbit library.
+
+`_vemix1` isolates scored histories from `none`; the evaluation context includes the kernel
+fingerprint, but the library key does not. A report without velocity-error metadata is `none`.
+Resume mock fits only with a matching prepared manifest; use a new state directory for a
+different convention. Geometry (including spatial PSF) must still match.
+
+`run_velocity_pair.py --points-report SCAN --source-report CONTROL --state-dir NEW` compares
+none/mixture at the two fixed Ba-A25-q finalists (i90/T200). CONTROL must be a psf=0 none
+report with saved libraries; SCAN supplies parameters, not scores. `--build` instead of
+`--source-report` explicitly builds a fresh control report and two libraries. In refit mode
+there is no integration fallback. The local `velocity_pair_T200.sh` wraps these steps.
+
+IC-noise scan (`run_datasym_compare.py --points-report R --ic-seeds 42,1-20`, DECISIONS 2026-11-18):
+the frozen points of R are integrated once per seed K (`agama.setRandomSeed(K)`, `# ic_seed: K` in the
+history), seed-major (all points at K before K+1), report keys `T<T>_s<K>`; `--save-orblib` is refused
+(the library key does not depend on K). A failed (seed, point) goes to `entry['errors']` and the scan
+continues (status `failed`). `--explicit-alpha` gives points without alpha `alpha=2.0` (the evaluation
+path of the free-alpha search; checked against the module `alphah`). `--control-report report_pair.json`
+(needs `--velocity-errors`): at its IC seed every point must reproduce the stored penalty exactly,
+Upsilon within 1e-12 (the run value comes from the history row) and `ic_identical` with the reference
+library of R, otherwise status `control_failed` and exit 1. `--summarize-seeds REPORT…` (standard
+library) merges scans (restarts) into `report_icnoise.{json,txt}` in `--state-dir`: penalty/Upsilon
+n, mean, std, SEM, median, q16/q84, min/max over the seeds other than the control, the control's z,
+the paired compact − nearsph difference over common seeds (and its correlation); a repeated
+(point, seed) counts once (`duplicates`), with other values it is an error; `completeness` lists
+missing and failed runs. Without `--ic-seeds` the driver is unchanged. Local launcher:
+`results/logs/icnoise/launch_icnoise_A25q_T200.sh` (`SEEDS`, `GROUP` for restarts, `DRY_RUN=1`).
+
+- `--data-sym legacy` (default) is the old path, bit-identical (checked against the pre-change
+  harness for gh_id 0 and 3: GH values/errors, GEOM_HASH, evaluation context, history id, key):
+  doubled stars, data Target symmetry from gh_id. `--target-gamma zero` (legacy only optional,
+  tag `_tg0`) sets the LOSVD Target `gamma=0`; the default `posang` keeps `gamma = posang-90`,
+  which rotates the already posang-rotated stars back to east/north, i.e. applies the apertures
+  47.7° off the galaxy axes (Q38).
+- `--data-sym none|point|bi` (require `--model-sym t|a|n`, `--gh-id 0`, no `--no-double/--Q1`,
+  Target gamma 0): u = x (major axis), w = y_, v = vl − v_sys. Admissible symmetries: point
+  `(−u,−w,−v)` for any point-symmetric model; bi additionally `(−u,w,−v)` and `(u,−w,v)` for an
+  axisymmetric, z-symmetric, phase-mixed model at any inclination. No copies: every star once,
+  data Target `'n'`; apertures are built in the fold region (`FOLD_SECTORS`: none = 8 legacy
+  sectors, point = half plane with 5 sectors, bi = quadrant with 3) from the folded coordinates
+  (`fold_stars`), central aperture = first n_bin stars as in legacy, radial rings per sector with
+  boundaries from the sector's own stars, a remainder < n_bin/2 merged into the previous ring
+  (`partition_folded`). Without `--n-bin`, n_bin is the largest value giving `--n-apertures` (25)
+  apertures (`choose_n_bin`; history tag `nbA25`, the real n_bin enters keys/metadata/context).
+- Each base aperture (`sectAPP`) is represented by its mirror images (`mirror_polygons`, image-
+  major order, `FOLD_IMAGES` signs); `fold_losvd` sums the images and reverses the velocity
+  B-splines (k → nb−1−k, symmetric `gridv`) of images with sv = −1. The same operator folds the
+  data cube (and every bootstrap cube; one deviate per real star) and, via
+  `FoldedKinemDatasetGH.fold_matrix`, the orbit matrix right after `agama.orbit`; aperture masses
+  of the model are folded likewise. Stored libraries hold the folded matrix.
+- Identity: `DSYM_TAG = _ds<mode>v1_ms<sym>` (or `_tg0`) in history ids, `orblib_key`
+  (`_dsym-v1…` marker) and the evaluation context; `DSYM_CODE` is written to the `.npz`
+  (`dsym_code`, optional scalar of `orblib_storage`) and compared on local reuse together with
+  `intTime` (both previously unchecked). Legacy names/contexts unchanged.
+- No-orbit checks (`results/logs/ghcheck/symplan/datasym_check.log`): legacy identical; 25
+  apertures with n_bin 111–118; cube masses within a few % of the star weights (B-spline/PSF
+  smoothing); folded Sersic aperture masses exactly K× the base; velocity reversal exact; bi data
+  identical at incl 70 and 90; at incl 90 legacy `'t'` on the doubled stars folded = 2 × the bi
+  fold (4e-8), at 70 not (the inclination dependence of Q34).
+- Comparison driver `run_datasym_compare.py`: variants L0t/L0a (legacy gh3/gh4), L1t/L1a (legacy,
+  gamma 0), Pt/Pa, Bt/Ba (optional Nt/Na); one `agama.orbit` per point and intTime with the LOSVD
+  targets of all variants (`SharedOrbits`; each variant's objective runs unchanged and must sample
+  bit-identical ICs/times), history `dscmp_<hostname_proc>.txt`, report `report_dscmp.{json,txt}`.
+  `--num-orbits` is a plumbing smoke test only. Cost: 8 targets (4 `'a'`) per integration.
+- Geometry flags (new modes only; legacy rejects them, DECISIONS 2026-11-16): `--rings greedy`
+  (default, as above) | `quantile` — every sector gets k rings of equal weight cut at the
+  quantiles of its cumulative star weight; with `--n-apertures` the n−1 rings are apportioned to
+  the sectors ∝ their weight (largest remainder, k ≥ 1: the count is exact) and n_bin (central
+  aperture) minimises the spread of the aperture weights; with an explicit `--n-bin`, k =
+  round(W/n_bin). `--r-max X|none` (default 2.1 kpc, elliptical radius; `none` = no cut). Tags
+  `_rq`, `_rmax<X>`/`_rmaxnone` are appended to `DSYM_TAG` only when non-default, so default ids,
+  keys and GEOM_HASH are unchanged (Ba: n_bin 113, `d16d4e9a`). Real data, bi, r_max 2.1, quantile:
+  12/25/50 apertures → n_bin 246/109/57, weights 228–246 / 108–123 / 56–58 (greedy 25: 64–169);
+  without the cut 3015 instead of 2882 stars, outer edge ≈3.46 kpc. The old 1000-pixel limit is
+  `schwarzlib.makeGridForTargetLOSVD` (automatic uniform grid) — never called here, the harness
+  passes its own non-uniform gridx/gridy.
+- Driver geometry tokens: a non-legacy variant name may carry `-A<n>` (`--n-apertures`), `-q`
+  (`--rings quantile`), `-R<kpc>|-Rnone` (`--r-max`), e.g. `Ba-A50-q`; duplicates of the same
+  definition are rejected. The report lists rings, r_max, stars and the aperture-weight range.
+  `--save-orblib` (driver): every variant is loaded with `--save-orblib` and writes its own
+  `.npz` (folded matrix, shared ICs, `dsym_code`, `intTime`; own key/GEOM_HASH) into
+  `--orblib-dir` through the driver's `Store`; the report records the path. Never reused there.
+
+## 3p. Mock-data calibration (`run_mock_calibration.py`, diagnostic; DECISIONS 2026-11-17)
+
+- Inputs: the aperture-scan report (`report_dscmp.json` with saved Ba, Ba-A12-q, Ba-A25-q, Ba-A50-q
+  libraries) and, for E3, a second `run_datasym_compare.py --variants Ba-A25-q,Pa-A25-q
+  --save-orblib` report. Library headers are checked (`n_bin`, `dsym_code`, `intTime`,
+  `numOrbits`, GEOM_HASH in the name); the truth (A25) and cell (A50) libraries of a point must
+  have identical ICs.
+- Truth of a point: weights and Upsilon* of the fit of the real data with its Ba-A25-q library;
+  model LOSVD in the 50 A50 cells (same orbit index). Mock: real positions/prob/errors, folded
+  velocity drawn from the star's A50 cell (inverse CDF of the B-spline LOSVD on `gridv·√Υ*`,
+  negative lobes clipped), times sgn(u), plus `err·N(0,1)`; seed `--seed + 1000·truth + r`.
+- `observe()` repeats the harness data block (fold, paired bootstrap with numpy seed 42,
+  `ghMomentsErrors`); `with_constraints()` swaps the GH constraints of the kinematic dataset
+  (formulas of `KinemDatasetGH.__init__`, aperture masses kept); `fit()` repeats the Upsilon
+  search of the objective (protocol 'exp': empty bracket history, 25% subsample with
+  `default_rng(20261001)`, bounded Brent on [0.1, 1.6], final full solve) through
+  `solve_orbit_library`, matrices as lossless float32.
+- Experiments: E1 own library at 12/25/50 apertures; E2 the other family's library (D =
+  P_compact − P_nearsph); E3 point fold + Pa-A25-q vs bi + Ba-A25-q of one integration (X =
+  P_Pa − P_Ba; when the E3 Ba-A25-q library is bit-identical to the scan one its fits are shared).
+  100 mocks per truth for 25 apertures/E3, 50 for 12/50 (the 12/50 mocks are the first 50 of
+  the same catalogues).
+- Steps: `--dry-run` (no AGAMA) → `--prepare` (C1 refit of the real data = report values within
+  1e-6, C2 `observe(real)` bit-identical to the module GH, C3 dataset formulas, C4 sampler vs
+  `agama.bsplineInterp`; observed penalties; `truth_<point>.npz`; `prepared.json`, status must
+  be ok) → `--smoke` (2 mocks, 25 apertures, `fits_smoke.jsonl`) → `--shard i/K` (fits r with r %
+  K = i, library-major, resumable, `fits_<i>.jsonl`) → `--summarize` (`report_mockcal.{json,txt}`,
+  `mockcal.png`; p-values with the +1 correction). Launcher: local
+  `results/logs/mockcal/launch_mockcal.sh` (tmux). Tests `tests/test_mock_calibration.py`.
+- Caveats: E1 fits the truth's own orbits (lower bound for a perfect model); no gradients inside
+  A50 cells; non-members not modelled; bootstrap seed fixed as in production.
+- Re-run with psf=0 + mixture (2026-11-18): libraries of all four variants (Ba-A12-q, Ba-A25-q,
+  Ba-A50-q, Pa-A25-q) from one integration per point, built by `run_datasym_compare.py
+  --points-report <report_dscmp.json>` (frozen parameters, IC seed and IC-reference library of an
+  earlier report instead of the search tables) with `--velocity-errors mixture --save-orblib`; one
+  combined report serves as `--source-report` and `--e3-report`. `--require-psf0-mixture` refuses
+  any other library. Experiment `E1N` (mixture libraries only) refits the A25 E1 mocks with a
+  `none`-scored copy of the module (same matrices, catalogue, subsample seed): paired Upsilon bias.
+  Every fit row carries `mode`; resume keys on (library, truth, r, mode); rows without `mode` are
+  the run's mode. `--pair-report report_pair.json` adds prepare check C5 (scan Ba-A25-q matrices
+  bitwise = pair library; both modes reproduce the pair P/Upsilon). `prepared.json` stores a run
+  manifest (libraries + scoring, points, ICs, seeds, experiments) that shards and the summary must
+  match. The summary adds the standard error of the mean, raw tail counts, paired 12/50-vs-25
+  differences on common realizations, the E1N section and a completeness record (missing, failed,
+  duplicated, unexpected fits; duplicates are counted once). Launcher: local
+  `results/logs/mockcal/launch_mockcal_psf0_mixture.sh` (BUILD_LIBS=1 or LIBS_REPORT=…,
+  STOP_AFTER_SMOKE, SHARDS×THREADS ≤ 8 cores).
+
+## 3q. Local search in the new data scheme (`run_local_pca.py` scheme options; DECISIONS 2026-11-19)
+
+Opt-in options of `run_local_pca.py` (without them configs, argv and saving are unchanged, old
+states resume): `--data-sym/--model-sym/--target-gamma/--n-apertures/--rings/--r-max/--velocity-errors`
+(passed verbatim to the harness import of the shared `run_q_profile.build_evaluator`), `--int-time T`,
+`--save-all-libraries`, `--weight-temp`, `--control-report R --control-point P`. Tests:
+`test_local_pca.py` (`*scheme*`, `*control*`, `*weight_temp*`), `test_q_profile.py` (`*build_evaluator*`).
+
+- Config key `scheme` (flags, `int_time`, `save_all`, effective `velocity_errors`, `harness_args`) enters the
+  identity: resume with another scheme, intTime or `weight_temp` is refused. The harness
+  `EVALUATION_CONTEXT` hard-codes intTime 100, so intTime is identified only by the driver config.
+- intTime: the objective is wrapped once with `functools.partial(intTime=T)`; every history block must
+  record `orbitlib.intTime == T`, else the evaluation is `failed`.
+- Libraries: the driver's `save_library` stores the captured *raw* `agama.orbit` matrices, but the sky-plane
+  modes fold them afterwards (`fold_matrix`) and need `dsym_code` ⇒ in those modes it is never used.
+  `--save-all-libraries` adds the harness `--save-orblib`: the harness writes every evaluation's library
+  (folded matrix, `dsym_code`, `intTime`, `alpha`, own key/GEOM_HASH) into `--orblib-dir` before the
+  Upsilon search; the record holds `library = {name, dir, size_mb, save_s, writer: harness}`.
+  `--shared-orblib` is refused with it and in the sky-plane modes (not required there); a sky-plane
+  search without it saves nothing. Disk: the Store reserve (`ORBLIB_RESERVE_BYTES`) stops the run (exit 75).
+- After import the driver checks `DATA_SYM`, `SAVE_ORBLIB`, `POT_TAG` (and `VELOCITY_ERRORS` if given).
+- `--weight-temp` replaces the PCA weight temperature 0.1 (legacy scale); `improve_rel`, `cutoff_start`
+  unchanged (the absolute 0.6 cutoff never triggers at the new penalty scale).
+- Control: R is a `report_pair.json`-like report (`points.<P>.params`, `fits.<mode>.penalty/upsilon`,
+  `library`, `ic_seed`, `subsample_seed`, `int_time`, `geom_hash`). At config time `ic_seed` 42, the
+  subsample seed and intTime must match and initial point 0 must equal P's parameters exactly (alpha 2.0
+  when R has none). Before any integration the harness GEOM_HASH must equal R's. After initial evaluation
+  0: penalty exactly equal, |ΔΥ| ≤ 1e-12, ICs of the saved library identical to R's library ⇒
+  `state.control.status = ok`; otherwise `RunFailed` (exit 1, state kept), re-checked (not re-evaluated) on
+  resume. Bit-identity needs the control's thread count (per-thread AGAMA RNG streams).
+- Dry-run prints the harness flags, intTime, save mode, weight temperature and the control; the report
+  adds `scheme`, `weight_temp`, `control`.
+- Local launcher (fornax-dwarf, private): `results/logs/localsearch/launch_localsearch_compact_A25q_T200.sh`
+  (tmux; `DRY_RUN=1`, `RESUME=1 S=<stamp>`; graceful stop via `<orblib-dir>/.storage/STOP`).
 
 ## 4. Editing rules
 
@@ -917,7 +1156,7 @@ remain unchanged. No previous alpha/beta penalty is imported.
 ```bash
 cd tests && ../.venv-ai/bin/python -m pytest -q test_orblib_q1.py \
     test_orblib_storage.py test_single_model.py test_launch_tycho.py test_q_profile.py \
-    test_local_pca.py test_rh_profile.py test_incl_fan.py \
+    test_local_pca.py test_rh_profile.py test_incl_fan.py test_ghid_check.py test_datasym.py test_datasym_compare.py \
     --rootdir=. --import-mode=importlib -p no:cacheprovider
 cd .. && python3 -m py_compile py/Fornax_P21_PCA_w3Sersic_orblib_exp.py \
     py/orblib_storage.py py/run_single_model.py py/run_q_profile.py py/run_local_pca.py py/run_rh_profile.py \

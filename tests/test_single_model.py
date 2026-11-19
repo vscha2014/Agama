@@ -173,6 +173,9 @@ def test_every_name_the_runner_relies_on_exists_in_the_script():
             defined.add(node.name)
         elif isinstance(node, ast.Assign):
             defined.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.If):    # e.g. the legacy / --data-sym aperture branches
+            defined.update(t.id for n in node.body + node.orelse if isinstance(n, ast.Assign)
+                           for t in n.targets if isinstance(t, ast.Name))
     needed = {'orblib_store', 'completed_point', 'checkpoint_for_stop', 'save_initial_checkpoint',
               'UpsFile', 'UPS_XATOL', 'UPS_SUBSAMPLE_FRAC', '_ups_recent', 'proc_rng',
               '_params_to_dummy_pc', 'halo_IC_lib_weights_pca_fixed', 'bounds_original',
