@@ -804,8 +804,7 @@ def test_fit_alpha_box_options_and_refusals(tmp_path):
     assert config['fit_alpha'] and config['pca_components'] == 4 and config['priors'] == []
     bounds = lp.search_bounds(BOUNDS, True)
     for bad in (BOX_SPEC, BOX_SPEC + ',alpha=0.4:3', BOX_SPEC + ',alpha=0.5:3.1', BOX_SPEC + ',alpha=0:3',
-                BOX_SPEC + ',alpha=1:1', BOX_SPEC.replace('Q=0.90:1.05', 'Q=0.95:0.95') + ',alpha=0.5:3',
-                BOX_SPEC + ',alpha=nan:3'):
+                BOX_SPEC + ',alpha=1:1', BOX_SPEC + ',alpha=nan:3'):
         with pytest.raises(lp.ConfigError):
             lp.parse_box(bad, bounds)
     with pytest.raises(lp.ConfigError):
@@ -931,6 +930,36 @@ def test_fit_alpha_resume_reproduces_the_run_and_refuses_other_schemas(tmp_path)
         search(tmp_path / 'legacy', config=config, evaluator=AlphaRecorder()).open(resume=True)
     with pytest.raises(lp.ConfigError, match='configuration differs'):
         search(tmp_path / 'full', config=make_config(budget=40)).open(resume=True)
+
+
+def test_fit_alpha_with_fixed_q_searches_the_four_free_parameters_in_a_full_pca(tmp_path):
+    spec = 'Q=0.96:0.96,gh=0:0.20,rh=10:30,rho0=15:60,alpha=0.5:3'
+    box = lp.parse_box(spec, lp.search_bounds(BOUNDS, True))
+    assert lp.fixed_params(box) == {'Q': 0.96} and lp.free_names(box) == ('gh', 'rh', 'rho0', 'alpha')
+    with pytest.raises(lp.ConfigError, match='alpha must be free'):
+        lp.parse_box(BOX_SPEC + ',alpha=2:2', lp.search_bounds(BOUNDS, True))
+    seen = []
+
+    def proposer(points, values, center, lo, hi, A, b, seed):
+        seen.append((len(points[0]), len(center), len(A), len(A[0])))
+        return random_proposer(points, values, center, lo, hi, A, b, seed)
+
+    config = alpha_config(tmp_path, text='0.96 0 27 26 2\n0.96 0.1 20 30 1\n', box=spec,
+                          extra=('--budget', '30', '--n-sobol', '8'))
+    recorder = AlphaRecorder()
+    run = search(tmp_path, config=config, evaluator=recorder, proposer=proposer)
+    run.open(resume=False)
+    run.run()
+    assert [r['kind'] for r in run.new_records()] == ['initial'] * 2 + ['sobol'] * 8 + ['bo'] * 20
+    assert {c['params']['Q'] for c in recorder.calls} == {0.96}
+    bo_alpha = [c['params']['alpha'] for c in recorder.calls[10:]]
+    assert max(bo_alpha) - min(bo_alpha) > 0.1
+    assert set(seen) == {(4, 4, 8, 4)}
+    assert all(numpy.array(b['components']).shape == (4, 4) and 'dropped' not in b for b in run.state['bases'])
+    summary = lp.summarize(json.loads((tmp_path / 'state' / lp.STATE_NAME).read_text()))
+    assert summary['pca'] == '4 of 4 components' and summary['fixed'] == {'Q': 0.96}
+    assert 'planes' not in summary['note']
+    assert 'full PCA of the free parameters' in lp.format_dry_run(config)
 
 
 def test_fit_alpha_self_test_and_dry_run(tmp_path):

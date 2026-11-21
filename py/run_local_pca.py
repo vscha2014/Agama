@@ -18,6 +18,8 @@ the halo transition sharpness alpha (AGAMA Spheroid `alpha`, frozen 2 elsewhere)
 fifth physical coordinate in [0.5, 3] (Hayashi et al. 2020, 2023), x = (Q, gh, log10 rh,
 log10 rho0, alpha). The PCA of the five is cut to four components; the dropped one is
 pinned at the best point of every refit, so GP/TuRBO work in a 4D plane through it.
+Q, gh, rh or rho0 may be fixed (NAME=v:v, e.g. a Q profile at free alpha, DECISIONS 2026-11-21);
+alpha stays free, and with at most four free parameters the PCA keeps all of them.
 No prior states (they are alpha=2 four-parameter evaluations); history localpca_alpha_*;
 orbit-library names and metadata carry alpha.
 
@@ -140,6 +142,12 @@ def fixed_params(box):
     return {k: box[k][0] for k in names_of(box) if box[k][1] == box[k][0]}
 
 
+def searched_components(config):
+    """PCA components searched by GP/TuRBO: --pca-components, at most the free parameters."""
+    d = len(free_names(config['box']))
+    return min(config.get('pca_components', d), d)
+
+
 def search_bounds(bounds, fit_alpha):
     """bounds_original, plus the alpha range in the free-alpha mode."""
     return dict(bounds, **{ALPHA: ALPHA_BOUNDS}) if fit_alpha else bounds
@@ -147,7 +155,7 @@ def search_bounds(bounds, fit_alpha):
 
 def parse_box(spec, bounds):
     """'Q=a:b,gh=a:b,rh=a:b,rho0=a:b' inside bounds_original; a == b fixes that parameter.
-    With alpha in `bounds` (free-alpha mode) the box also needs alpha=a:b and all five free."""
+    With alpha in `bounds` (free-alpha mode) the box also needs alpha=a:b with alpha free."""
     names = names_of(bounds)
     box = {}
     for item in str(spec or '').split(','):
@@ -177,8 +185,8 @@ def parse_box(spec, bounds):
     box = {k: box[k] for k in names}
     if len(free_names(box)) < 2:
         raise ConfigError('--box: at least two parameters must have lo < hi')
-    if ALPHA in box and len(free_names(box)) != len(names):
-        raise ConfigError('--fit-alpha: all five parameters must be free (lo < hi)')
+    if ALPHA in box and ALPHA not in free_names(box):
+        raise ConfigError('--fit-alpha: alpha must be free (lo < hi); only Q, gh, rh, rho0 may be fixed')
     return box
 
 
@@ -985,7 +993,7 @@ def summarize(state):
     if cfg.get('fit_alpha'):
         alphas = [r['params'][ALPHA] for r in new if r['status'] == 'ok']
         extra['alpha_explored'] = dict(n=len(alphas), min=min(alphas, default=None), max=max(alphas, default=None))
-        extra['pca'] = f"{cfg['pca_components']} of {len(free_names(cfg['box']))} components"
+        extra['pca'] = f"{searched_components(cfg)} of {len(free_names(cfg['box']))} components"
     if cfg.get('scheme'):
         extra['scheme'] = {k: v for k, v in cfg['scheme'].items() if k != 'harness_args'}
         extra['weight_temp'] = cfg['weight_temp']
@@ -1010,7 +1018,8 @@ def summarize(state):
                 note='one IC realisation (seed %d); penalty is not chi^2; differences between distant '
                      'parameters carry the realisation scatter of two independent evaluations' % cfg['opt_seed']
                      + ('; free alpha: the search covers the visited %s-dimensional planes of the PCA, '
-                        'not a proven five-dimensional minimum' % cfg['pca_components'] if cfg.get('fit_alpha') else ''),
+                        'not a proven %s-dimensional minimum' % (searched_components(cfg), len(free_names(cfg['box'])))
+                        if cfg.get('fit_alpha') and searched_components(cfg) < len(free_names(cfg['box'])) else ''),
                 **extra)
 
 
@@ -1085,13 +1094,15 @@ def format_dry_run(config):
              f"(agama.setRandomSeed before every evaluation)",
              '  box: ' + ', '.join(f'{k} {lo:g}..{hi:g}' for k, (lo, hi) in config['box'].items())
              + ' (Upsilon searched internally)',
-             f"  PCA: {config.get('pca_components', len(free_names(config['box'])))} components of ("
+             f"  PCA: {searched_components(config)} components of ("
              + ', '.join(k if k not in LOG_NAMES else f'log10 {k}' for k in free_names(config['box']))
              + f"){_fmt_fixed(config['box'])}, refit every {config['refit_every']} evaluations"]
     if config.get('fit_alpha'):
+        dropped = len(free_names(config['box'])) - searched_components(config)
         lines.append(f"  free alpha in [{ALPHA_BOUNDS[0]:g}, {ALPHA_BOUNDS[1]:g}] (Hayashi et al. 2020, 2023): "
-                     f"{len(free_names(config['box'])) - config['pca_components']} dropped component pinned at the "
-                     f"best point of every refit; alpha=2 priors not imported; history {ALPHA_PREFIX}_*")
+                     + (f"{dropped} dropped component pinned at the best point of every refit"
+                        if dropped else 'full PCA of the free parameters (no dropped component)')
+                     + f"; alpha=2 priors not imported; history {ALPHA_PREFIX}_*")
     scheme = config.get('scheme')
     if scheme:
         lines.append(f"  scheme: harness {' '.join(scheme['harness_args']) or '(legacy flags)'}; intTime "
