@@ -35,7 +35,7 @@ def model():
 def test_recipe_matches_harness_without_importing_it(recipe):
     assert recipe['baseline'] == dict(type='Multipole', gridSizeR=23, lmax=4, mmax=0)
     assert recipe['stellar'] == dict(type='Sersic', sersicIndex=0.8, mass=14.0,
-                                    scaleRadius=math.pi * 143 / 180 * 16.4 / 60)
+                                    scaleRadius=math.pi * 143 / 180 * 20.1 / 60)
     assert recipe['halo'] == dict(type='spheroid', alpha=2.0, beta=3,
                                  outercutoffradius=55.0, cutoffstrength=2.5)
     assert recipe['q_ap'] == 0.69

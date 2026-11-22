@@ -146,9 +146,9 @@ def test_runner_gives_the_script_the_free_q_d1_configuration(tmp_path, monkeypat
     assert config['DOUBLE'] is True and config['Q1'] is False and config['N_BIN'] == 250
     assert config['SAVE_ORBLIB'] and config['REUSE_ORBLIB'] and not config['args'].stream_orblib
     assert config['ORBLIB_DIR'] == 'orblib_single/x_r2'
-    assert config['EXP_ID'] == 'd1_nb250_gh0_ser0'
+    assert config['EXP_ID'] == 'd1_nb250_gh0_ser1'
     pool = config['UpsFile']
-    assert pool == 'out_testhost_d1_nb250_gh0_ser0_single20261001_101500r2.txt'
+    assert pool == 'out_testhost_d1_nb250_gh0_ser1_single20261001_101500r2.txt'
     patterns = config['storage_patterns'] + config['host_patterns']
     import fnmatch
     assert any(fnmatch.fnmatch(pool, p) for p in config['storage_patterns'])
@@ -244,9 +244,9 @@ def real_halo_module(tmp_path, store):
               LibraryBusy=storage.LibraryBusy, _NPZ_BLOCK_BYTES=4096, TRAJSIZE_STORED=0,
               Q1=False, DOUBLE=True, N_BIN=250, SER_ID=0, GEOM_HASH='abcdef12', incl=90.0,
               ORBLIB_DIR=str(tmp_path / 'orblib_single/T_r0'), SAVE_ORBLIB=True, REUSE_ORBLIB=True,
-              hostname_proc='testhost_d1_nb250_gh0_ser0_singleTr0',
-              UpsFile='out_testhost_d1_nb250_gh0_ser0_singleTr0.txt',
-              EXP_ID='d1_nb250_gh0_ser0', EVALUATION_CONTEXT='ctx',
+              hostname_proc='testhost_d1_nb250_gh0_ser1_singleTr0',
+              UpsFile='out_testhost_d1_nb250_gh0_ser1_singleTr0.txt',
+              EXP_ID='d1_nb250_gh0_ser1', EVALUATION_CONTEXT='ctx',
               _ORBLIB_BUILD_TTL_SEC=7200, _claim_file=lambda *a: True,
               release_reservation=lambda *a: None, orblib_counter=0, orblib_archived_rebuilds=0,
               gridv=numpy.linspace(-25, 25, 51), degree=2, ghorder=6, AGAMA_ORBIT_THREADS=8,
@@ -299,7 +299,7 @@ def test_protocols_on_one_integration_with_the_real_objective(tmp_path, monkeypa
     # exp and reuse use the 25 % sub-sample, prod the full library.
     assert N_ORBITS // 4 in calls.subsamples and N_ORBITS in calls.subsamples
     pool = (tmp_path / mod.UpsFile).read_text()
-    side = (tmp_path / 'single_testhost_d1_nb250_gh0_ser0_singleTr0.txt').read_text()
+    side = (tmp_path / 'single_testhost_d1_nb250_gh0_ser1_singleTr0.txt').read_text()
     data = lambda text: [l for l in text.splitlines() if l and not l.startswith('#')]
     assert len(data(pool)) == 1 and '# orblib saved:' in pool and '# storage-context ctx' in pool
     assert len(data(side)) == 2 and side.count('# orblib reused:') == 2
@@ -462,8 +462,8 @@ def test_metadata_reads_optional_alpha_and_rejects_a_legacy_library_for_explicit
 # Driver failure paths (stub objective)
 # --------------------------------------------------------------------------
 def stub_module(tmp_path, behaviour):
-    ns = dict(UPS_XATOL=5e-3, UPS_SUBSAMPLE_FRAC=0.25, UpsFile='out_h_d1_nb250_gh0_ser0_s.txt',
-              _ups_recent=[0.5], proc_rng=None, hostname_proc='h_d1_nb250_gh0_ser0_s',
+    ns = dict(UPS_XATOL=5e-3, UPS_SUBSAMPLE_FRAC=0.25, UpsFile='out_h_d1_nb250_gh0_ser1_s.txt',
+              _ups_recent=[0.5], proc_rng=None, hostname_proc='h_d1_nb250_gh0_ser1_s',
               bounds_original={}, densityStars=None, datasets=None, alphah=2, betah=3,
               _params_to_dummy_pc=lambda params, model, bounds: numpy.zeros(4))
     mod = ModuleView(ns)
@@ -610,11 +610,11 @@ def test_require_library_stops_before_any_work_and_reports_provenance(tmp_path, 
         "POT_LMAX, POT_NGRID, POT_TAG = 24, 184, '_l24n184'\n"
         "gridx_max, gridy_max, gridx_min, gridy_min, q_ap = 2.0, 1.4, 0.01, 0.02, 0.69\n"
         "bound_circR = [[0.0], [1.99], [0.0], [2.0]]\n"
-        "EXP_ID, hostname_proc, GEOM_HASH, EVALUATION_CONTEXT = 'd1_nb250_gh0_l24n184_ser0', 'h', 'abcdef12', 'c'\n"
+        "EXP_ID, hostname_proc, GEOM_HASH, EVALUATION_CONTEXT = 'd1_nb250_gh0_l24n184_ser1', 'h', 'abcdef12', 'c'\n"
         "sectAPP, DOUBLE, N_BIN, datasets = [0] * 25, True, 250, []\n"
         "def orblib_key(Q, gh, rh, rho0):\n"
         "    tag = '' if Q == 1.0 else POT_TAG\n"
-        "    name = f'orblib_i90.0_d1_nb250_ser0{tag}_geomabcdef12_0123456789.npz'\n"
+        "    name = f'orblib_i90.0_d1_nb250_ser1{tag}_geomabcdef12_0123456789.npz'\n"
         "    return name, os.path.join(ORBLIB_DIR, name)\n")
     monkeypatch.setattr(runner, 'EXP_SCRIPT', str(script))
     monkeypatch.setattr(sys, 'argv', list(sys.argv))
@@ -752,10 +752,10 @@ docker() {
         return 143
     fi
     mkdir -p "$WORK_DIR/$dir"
-    printf 'lib\n' > "$WORK_DIR/$dir/orblib_i90.0_d1_nb250_ser0_geomabcdef12_0123456789.npz"
-    printf '90.000 0.267 0 2.41 90.4 0.66 1.25 d t\n' > "$WORK_DIR/out_testhost_d1_nb250_gh0_ser0_${sfx}.txt"
+    printf 'lib\n' > "$WORK_DIR/$dir/orblib_i90.0_d1_nb250_ser1_geomabcdef12_0123456789.npz"
+    printf '90.000 0.267 0 2.41 90.4 0.66 1.25 d t\n' > "$WORK_DIR/out_testhost_d1_nb250_gh0_ser1_${sfx}.txt"
     printf '90.000 0.267 0 2.41 90.4 0.66 1.26 d t\n' > "$WORK_DIR/$side"
-    printf '{"status": "%s", "suffix": "%s", "reference": {"penalty": 1.24}, "grid": {"identical": true}, "orblib": {"name": "orblib_i90.0_d1_nb250_ser0_geomabcdef12_0123456789.npz"}, "protocols": {"exp": {"penalty": 1.25, "peak_rss_mb": 1500}}, "deltas": {}}\n' \
+    printf '{"status": "%s", "suffix": "%s", "reference": {"penalty": 1.24}, "grid": {"identical": true}, "orblib": {"name": "orblib_i90.0_d1_nb250_ser1_geomabcdef12_0123456789.npz"}, "protocols": {"exp": {"penalty": 1.25, "peak_rss_mb": 1500}}, "deltas": {}}\n' \
         "${RUN_STATUS:-ok}" "$sfx" > "$WORK_DIR/$report"
     [ "${RUN_STATUS:-ok}" = ok ] && return 0 || return 1
 }
@@ -808,9 +808,9 @@ def test_launcher_runs_four_isolated_realisations_and_delivers_r0(tmp_path):
         assert not any('rclone' in p for p in run)
         assert '--stream-orblib' not in run and '--Q1' not in run and '--preflight' not in run
     uploads = [e for e in events if e.startswith('rclone copyto')]
-    pool = [e for e in uploads if ' yandex:galAgama/out_testhost_d1_nb250_gh0_ser0_single' in e]
+    pool = [e for e in uploads if ' yandex:galAgama/out_testhost_d1_nb250_gh0_ser1_single' in e]
     assert len(pool) == 4
-    assert any('galAgama/single_model/single_d1_nb250_gh0_ser0_i90.0_' in e and 'summary_single_' in e
+    assert any('galAgama/single_model/single_d1_nb250_gh0_ser1_i90.0_' in e and 'summary_single_' in e
                for e in uploads)
     storage_calls = [e for e in events if e.startswith('storage ')]
     assert len(storage_calls) == 2
@@ -831,7 +831,7 @@ def test_launcher_runs_four_isolated_realisations_and_delivers_r0(tmp_path):
 def test_launcher_keeps_library_when_name_is_already_archived(tmp_path):
     result, events = run_launcher(
         tmp_path, '--repeats=1',
-        RECEIPT_EXISTS='orblib_i90.0_d1_nb250_ser0_geomabcdef12_0123456789.npz.json')
+        RECEIPT_EXISTS='orblib_i90.0_d1_nb250_ser1_geomabcdef12_0123456789.npz.json')
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
     assert not any(e.startswith('storage ') for e in events)
     assert list(tmp_path.glob('orblib_single/*_r0/*.npz'))
@@ -839,7 +839,7 @@ def test_launcher_keeps_library_when_name_is_already_archived(tmp_path):
 
 
 @pytest.mark.parametrize('conflict, code, message', [
-    ('orblib_i90.0_d1_nb250_ser0_geomabcdef12_0123456789.npz', 0, 'индекс tar-архива'),
+    ('orblib_i90.0_d1_nb250_ser1_geomabcdef12_0123456789.npz', 0, 'индекс tar-архива'),
     ('orblib_other.npz', 1, 'не завершена')])
 def test_launcher_treats_a_tar_indexed_name_as_archived(tmp_path, conflict, code, message):
     result, events = run_launcher(tmp_path, '--repeats=1', STORAGE_CONFLICT=conflict)
@@ -1038,8 +1038,8 @@ def test_multi_launcher_runs_each_model_once_and_delivers_every_library(tmp_path
         assert f"--memory-swap={limit.split('=')[1]}" in run
         assert '--side-file' not in run and '--preflight' not in run and '--stream-orblib' not in run
     uploads = [e for e in events if e.startswith('rclone copyto')]
-    assert sum(' yandex:galAgama/out_testhost_d1_nb250_gh0_ser0_multi' in e for e in uploads) == 4
-    assert any('galAgama/single_model/multi_d1_nb250_gh0_ser0_n4_' in e and 'models.txt' in e
+    assert sum(' yandex:galAgama/out_testhost_d1_nb250_gh0_ser1_multi' in e for e in uploads) == 4
+    assert any('galAgama/single_model/multi_d1_nb250_gh0_ser1_n4_' in e and 'models.txt' in e
                for e in uploads)
     storage_calls = [e for e in events if e.startswith('storage ')]
     assert len(storage_calls) == 8
@@ -1064,7 +1064,7 @@ def test_multi_launcher_preflight_runs_all_models_without_side_effects(tmp_path)
 def test_multi_launcher_skips_archived_and_reports_failures(tmp_path):
     result, events = run_multi(
         tmp_path / 'a', '--models=models.txt', '--no-shutdown',
-        RECEIPT_EXISTS='orblib_i90.0_d1_nb250_ser0_geomabcdef12_0123456789.npz.json')
+        RECEIPT_EXISTS='orblib_i90.0_d1_nb250_ser1_geomabcdef12_0123456789.npz.json')
     assert result.returncode == 0
     assert not any(e.startswith(('storage ', 'shutdown')) for e in events)
     result, events = run_multi(tmp_path / 'b', '--models=models.txt', '--no-shutdown',
@@ -1074,7 +1074,7 @@ def test_multi_launcher_skips_archived_and_reports_failures(tmp_path):
 
 
 def test_multi_launcher_treats_a_tar_indexed_name_as_archived(tmp_path):
-    name = 'orblib_i90.0_d1_nb250_ser0_geomabcdef12_0123456789.npz'
+    name = 'orblib_i90.0_d1_nb250_ser1_geomabcdef12_0123456789.npz'
     result, events = run_multi(tmp_path, '--models=models.txt', '--no-shutdown', STORAGE_CONFLICT=name)
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
     storage_calls = [e for e in events if e.startswith('storage ')]
@@ -1125,7 +1125,7 @@ def test_seed_mode_keeps_no_library_and_writes_outside_the_pool(tmp_path, monkey
     argv = runner.module_argv(args)
     assert '--save-orblib' not in argv and '--reuse-orblib' not in argv
     config = script_configuration(monkeypatch, argv)
-    assert not config['SAVE_ORBLIB'] and not config['REUSE_ORBLIB'] and config['EXP_ID'] == 'd1_nb250_gh0_ser0'
+    assert not config['SAVE_ORBLIB'] and not config['REUSE_ORBLIB'] and config['EXP_ID'] == 'd1_nb250_gh0_ser1'
     import fnmatch
     seed_file = f"seeds_{config['hostname_proc']}.txt"
     patterns = config['storage_patterns'] + config['host_patterns']
@@ -1205,7 +1205,7 @@ def test_seed_scan_seeds_each_evaluation_and_records_the_seed(tmp_path, monkeypa
     text = (tmp_path / 'seeds_h_r0.txt').read_text().splitlines()
     marks = [i for i, line in enumerate(text) if line.startswith('# ic_seed:')]
     assert [text[i].split()[2] for i in marks] == ['3', '7', '42']
-    assert text[marks[0] + 2] == '# Server: h_d1_nb250_gh0_ser0_s'      # seed line precedes the block
+    assert text[marks[0] + 2] == '# Server: h_d1_nb250_gh0_ser1_s'      # seed line precedes the block
     assert set(runner.read_seed_history(tmp_path / 'seeds_h_r0.txt')) == {3, 42}
     table = (tmp_path / 'seeds_h_r0.tsv').read_text().splitlines()
     assert table[0].split('\t') == list(runner.SEED_TABLE_COLUMNS)
@@ -1316,11 +1316,11 @@ def test_launcher_seed_scan_splits_seeds_and_keeps_no_library(tmp_path):
     seeds = [int(s) for chunk in lists for s in chunk.split(',')]
     assert sorted(seeds) == list(range(1, 11)) and '1,5,9' in lists
     files = {run[run.index('--seed-file') + 1] for run in runs}
-    assert len(files) == 4 and all(f.startswith('seeds_testhost_d1_nb250_gh0_ser0_single') for f in files)
+    assert len(files) == 4 and all(f.startswith('seeds_testhost_d1_nb250_gh0_ser1_single') for f in files)
     assert not any('--protocols' in p for run in runs for p in run)
     uploads = [e for e in events if e.startswith('rclone copyto')]
     assert not any(' yandex:galAgama/out_' in e for e in uploads)
-    remote = 'yandex:galAgama/seed_scan/seeds_d1_nb250_gh0_ser0_i90.0_'
+    remote = 'yandex:galAgama/seed_scan/seeds_d1_nb250_gh0_ser1_i90.0_'
     assert sum(remote in e and '/seeds_testhost_' in e for e in uploads) == 8     # .txt + .tsv per worker
     assert any(remote in e and 'summary_single_' in e for e in uploads)
     assert not any(e.startswith(('storage ', 'rclone lsf')) for e in events)
@@ -1467,14 +1467,14 @@ def test_multi_launcher_git_results_syncs_and_pushes_without_rclone(tmp_path):
     assert not any(e.startswith(('rclone ', 'storage ')) for e in events)
     assert not list(work.glob('4Ups*')) and not list(work.glob('out_*'))
     assert len(list(work.glob('orblib_single/*_m*/*.npz'))) == 4
-    merged = results / 'out_testhost_d1_nb250_gh0_ser0.txt'
+    merged = results / 'out_testhost_d1_nb250_gh0_ser1.txt'
     assert merged.exists() and not merged.is_symlink()
     assert merged.read_text().count('HASH:') == 4
     verify = tmp_path / 'verify'
     subprocess.run(['git', 'clone', str(remote), str(verify)], check=True, capture_output=True)
-    assert (verify / 'out_testhost_d1_nb250_gh0_ser0.txt').read_text().count('HASH:') == 4
-    assert len(list(verify.glob('logs/multi_d1_nb250_gh0_ser0_n4_*/summary_multi_*.txt'))) == 1
-    assert len(list(verify.glob('logs/multi_d1_nb250_gh0_ser0_n4_*/models_probe.txt'))) == 1
+    assert (verify / 'out_testhost_d1_nb250_gh0_ser1.txt').read_text().count('HASH:') == 4
+    assert len(list(verify.glob('logs/multi_d1_nb250_gh0_ser1_n4_*/summary_multi_*.txt'))) == 1
+    assert len(list(verify.glob('logs/multi_d1_nb250_gh0_ser1_n4_*/models_probe.txt'))) == 1
 
 
 def test_single_launcher_git_results_pulls_history_and_pushes_results(tmp_path):
@@ -1487,13 +1487,13 @@ def test_single_launcher_git_results_pulls_history_and_pushes_results(tmp_path):
     assert not any(e.startswith(('rclone ', 'storage ')) for e in events)
     assert not (work / '4UpsBoTorch_PCA_Sersic_test_p0.txt').exists()
     assert not list(work.glob('out_*'))
-    merged = results / 'out_testhost_d1_nb250_gh0_ser0.txt'
+    merged = results / 'out_testhost_d1_nb250_gh0_ser1.txt'
     assert merged.exists() and not merged.is_symlink()
     assert merged.read_text().count('HASH:') == 2
     verify = tmp_path / 'verify'
     subprocess.run(['git', 'clone', str(remote), str(verify)], check=True, capture_output=True)
-    assert (verify / 'out_testhost_d1_nb250_gh0_ser0.txt').read_text().count('HASH:') == 2
-    assert len(list(verify.glob('logs/single_d1_nb250_gh0_ser0_i90.0_*/summary_single_*.txt'))) == 1
+    assert (verify / 'out_testhost_d1_nb250_gh0_ser1.txt').read_text().count('HASH:') == 2
+    assert len(list(verify.glob('logs/single_d1_nb250_gh0_ser1_i90.0_*/summary_single_*.txt'))) == 1
 
 
 def test_l24_builds_only_pot_orbit_without_baseline_overhead(tmp_path, monkeypatch):
@@ -1532,13 +1532,13 @@ def test_runner_l24_and_q1_flags_propagate_to_module_argv(monkeypatch):
     argv = runner.module_argv(args)
     assert '--l24' in argv
     cfg = script_configuration(monkeypatch, argv)
-    assert cfg['EXP_ID'] == 'd1_nb250_gh0_l24n184_ser0'
+    assert cfg['EXP_ID'] == 'd1_nb250_gh0_l24n184_ser1'
 
     args_q1 = runner.parse_args(['--suffix', 's1', '--orblib-dir', 'orblib', '--Q1'])
     argv_q1 = runner.module_argv(args_q1)
     assert '--Q1' in argv_q1
     cfg_q1 = script_configuration(monkeypatch, argv_q1)
-    assert cfg_q1['EXP_ID'] == 'Q1d1_nb250_gh0_ser0'
+    assert cfg_q1['EXP_ID'] == 'Q1d1_nb250_gh0_ser1'
 
 
 def test_paired_seed_scan_summary_and_list_models_validation(tmp_path):

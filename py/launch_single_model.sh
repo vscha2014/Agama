@@ -12,7 +12,7 @@
 #
 # After the containers:
 #   * summary of the JSON reports (host python3, standard library only);
-#   * history: out_<host>_d1_nb250_gh0_ser0_single<TS>r<i>.txt (the exp row
+#   * history: out_<host>_d1_nb250_gh0_ser1_single<TS>r<i>.txt (the exp row
 #     only) uploaded AS-IS to galAgama/ — unique names in the d1 pool glob, no
 #     merge into the per-host file; reports, side files, logs →
 #     galAgama/single_model/<RUN_TAG>_<TS>/;
@@ -26,7 +26,7 @@
 # round-robin over the --repeats containers; each container evaluates its seeds
 # one after another in ONE process (agama.setRandomSeed(K) + exp protocol).
 # No orbit library is saved, nothing goes to the d1 pool or the catalog:
-# seeds_<host>_d1_nb250_gh0_ser0_single<TS>r<i>.txt/.tsv, reports, summary and
+# seeds_<host>_d1_nb250_gh0_ser1_single<TS>r<i>.txt/.tsv, reports, summary and
 # logs → galAgama/seed_scan/<RUN_TAG>_<TS>/.
 set -euo pipefail
 
@@ -73,7 +73,7 @@ for arg in "$@"; do
                 '                   каждый считает свои подряд в одном процессе; только exp,' \
                 '                   библиотеки не сохраняются, в пул d1 ничего не пишется.' \
                 'По умолчанию: строка с минимальным penalty при --incl из 4UpsBoTorch_PCA_Sersic_*.txt' \
-                '  (free-Q история прода) в каталоге запуска; конфигурация d1_nb250_gh0_ser0.' \
+                '  (free-Q история прода) в каталоге запуска; конфигурация d1_nb250_gh0_ser1.' \
                 'Память: ORBLIB_SWAPFILE=16G, ORBLIB_MEM_LIMIT, ORBLIB_SAVE_SLOTS=2, ORBLIB_MIN_AVAIL_MB=2048,' \
                 '  ORBLIB_PSI_LIMIT=20, ORBLIB_PSI_SAMPLES=3, ORBLIB_STALL_TIMEOUT=3600, ORBLIB_STOP_GRACE=1800.' \
                 'Диск: SINGLE_BYTES_PER_REPEAT=2000000000 сверх ORBLIB_RESERVE_BYTES=2000000000.'
@@ -174,7 +174,7 @@ elif [ -n "$POT_TAG" ]; then
     RUNNER_ARGS+=("--pot-lmax=${POT_LMAX}" "--pot-ngrid=${POT_NGRID}")
 fi
 # Конфигурация штатного свободного поиска (как в проде: удвоение, n_bin=250).
-EXP_ID="d1_nb250_gh0${POT_TAG}_ser0"
+EXP_ID="d1_nb250_gh0${POT_TAG}_ser1"
 [ "$Q1" -eq 1 ] && EXP_ID="Q1${EXP_ID}"
 INCL_FMT="$(LC_ALL=C printf '%.1f' "$INCL")"
 RUN_TAG="single_${EXP_ID}_i${INCL_FMT}"

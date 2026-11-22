@@ -59,7 +59,7 @@ def function(name, **extra):
 def test_gh_id_variants_and_isolated_history(monkeypatch, tmp_path, gh_id, variant):
     cfg = configuration(monkeypatch, tmp_path, '--l24', '--gh-id', str(gh_id))
     assert (cfg['DATA_SYMMETRY'], cfg['MODEL_SYMMETRY'], cfg['PAIRED_BOOT']) == variant
-    assert cfg['HISTORY_ID'] == f'd1_nb250_gh{gh_id}_l24n184_ser0'
+    assert cfg['HISTORY_ID'] == f'd1_nb250_gh{gh_id}_l24n184_ser1'
     assert all(f'_gh{gh_id}_' in p for p in cfg['storage_patterns'] + cfg['host_patterns'])
 
 

@@ -58,9 +58,9 @@ def test_legacy_defaults_unchanged(monkeypatch, tmp_path):
     assert cfg['psf2'] == 0.01
     assert (cfg['DATA_SYM'], cfg['TARGET_GAMMA'], cfg['DSYM_TAG'], cfg['N_BIN'], cfg['DOUBLE']) == \
         ('legacy', 'posang', '', 250, True)
-    assert cfg['HISTORY_ID'] == 'd1_nb250_gh0_l24n184_ser0'
+    assert cfg['HISTORY_ID'] == 'd1_nb250_gh0_l24n184_ser1'
     zero = configuration(monkeypatch, tmp_path, '--l24', '--gh-id', '3', '--target-gamma', 'zero')
-    assert zero['HISTORY_ID'] == 'd1_nb250_gh3_tg0_l24n184_ser0' and zero['MODEL_SYMMETRY'] == 't'
+    assert zero['HISTORY_ID'] == 'd1_nb250_gh3_tg0_l24n184_ser1' and zero['MODEL_SYMMETRY'] == 't'
 
 
 @pytest.mark.parametrize('mode', ['none', 'point', 'bi'])
@@ -72,7 +72,7 @@ def test_new_modes_identity(monkeypatch, tmp_path, mode, sym):
     assert cfg['psf2'] == 0.0
     plain = configuration(monkeypatch, tmp_path, '--l24', '--data-sym', mode, '--model-sym', sym,
                           '--velocity-errors', 'none')
-    assert cfg['HISTORY_ID'] == f'd0_nbA25_gh0_ds{mode}v1_ms{sym}_psf0_vemix1_l24n184_ser0'
+    assert cfg['HISTORY_ID'] == f'd0_nbA25_gh0_ds{mode}v1_ms{sym}_psf0_vemix1_l24n184_ser1'
     assert plain['HISTORY_ID'] == cfg['HISTORY_ID'].replace('_vemix1', '')
     for c in (plain, cfg):
         c.update(incl=90., GEOM_HASH='00000000')
@@ -92,9 +92,9 @@ def test_rings_and_r_max_flags(monkeypatch, tmp_path):
         ('--n-apertures', '12'), ('--n-apertures', '50', '--rings', 'quantile'))}
     assert cfg[('--r-max', 'none')]['MAX_R'] == float('inf')
     assert [c['HISTORY_ID'] for c in cfg.values()] == [
-        'd0_nbA25_gh0_dsbiv1_msa_rq_psf0_l24n184_ser0', 'd0_nbA25_gh0_dsbiv1_msa_rmaxnone_psf0_l24n184_ser0',
-        'd0_nbA25_gh0_dsbiv1_msa_rmax2.5_psf0_l24n184_ser0', 'd0_nbA25_gh0_dsbiv1_msa_rq_rmaxnone_psf0_l24n184_ser0',
-        'd0_nbA12_gh0_dsbiv1_msa_psf0_l24n184_ser0', 'd0_nbA50_gh0_dsbiv1_msa_rq_psf0_l24n184_ser0']
+        'd0_nbA25_gh0_dsbiv1_msa_rq_psf0_l24n184_ser1', 'd0_nbA25_gh0_dsbiv1_msa_rmaxnone_psf0_l24n184_ser1',
+        'd0_nbA25_gh0_dsbiv1_msa_rmax2.5_psf0_l24n184_ser1', 'd0_nbA25_gh0_dsbiv1_msa_rq_rmaxnone_psf0_l24n184_ser1',
+        'd0_nbA12_gh0_dsbiv1_msa_psf0_l24n184_ser1', 'd0_nbA50_gh0_dsbiv1_msa_rq_psf0_l24n184_ser1']
     legacy = configuration(monkeypatch, tmp_path, '--l24')
     assert (legacy['RINGS'], legacy['MAX_R'], legacy['DSYM_TAG']) == ('greedy', 2.1, '')
 

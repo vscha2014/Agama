@@ -62,7 +62,7 @@ for a in "$@"; do
     [ "$a" = "--l24" ] && pot="_l24n184"
     prev="$a"
 done
-exp="${q1}d1_nb250_gh0${pot}_ser0"
+exp="${q1}d1_nb250_gh0${pot}_ser1"
 if [ -n "$seedf" ]; then
     echo "# ic_seed: 1" >> "$seedf"
     echo "90.0 0.27 0 2.4 90 0.66 1.25${sfx} t" >> "$seedf"
@@ -167,7 +167,7 @@ def test_default_run_uses_quarter_budget_one_worker_and_local_libraries(tmp_path
     for prop in ('CPUQuota=400%', 'MemoryMax=8192000000', 'MemoryHigh=7372800000',
                  'MemorySwapMax=0', 'IOWeight=10', 'OOMPolicy=continue', '--user', '--scope'):
         assert prop in scope[0].split()
-    assert '--unit=agama-tycho-d1_nb250_gh0_ser0_i90p0-20261010_120000' in scope[0]
+    assert '--unit=agama-tycho-d1_nb250_gh0_ser1_i90p0-20261010_120000' in scope[0]
     (argv,) = pythons(events)
     assert argv[argv.index('--n_threads') + 1] == '4'
     assert argv[argv.index('--suffix') + 1] == 'p0'
@@ -175,17 +175,17 @@ def test_default_run_uses_quarter_budget_one_worker_and_local_libraries(tmp_path
     for flag in ('--save-orblib', '--reuse-orblib', '--no-resume', '--delete-checkpoint', 'OMP=4', 'OPENBLAS=4'):
         assert flag in argv
     assert '--stream-orblib' not in argv and '--Q1' not in argv and '--no-double' not in argv
-    host = work / 'out_testhost_d1_nb250_gh0_ser0.txt'
+    host = work / 'out_testhost_d1_nb250_gh0_ser1.txt'
     assert 'HASH:' in host.read_text() and '1.25p0' in host.read_text()
-    assert not (work / 'out_testhost_d1_nb250_gh0_ser0_p0.txt').exists()
-    assert any(e.startswith('rclone copyto') and 'out_testhost_d1_nb250_gh0_ser0.txt' in e
+    assert not (work / 'out_testhost_d1_nb250_gh0_ser1_p0.txt').exists()
+    assert any(e.startswith('rclone copyto') and 'out_testhost_d1_nb250_gh0_ser1.txt' in e
                and 'yandex:galAgama/out_' in e for e in events)
-    assert any(e.startswith('rclone deletefile') and 'out_testhost_d1_nb250_gh0_ser0_p0.txt' in e
+    assert any(e.startswith('rclone deletefile') and 'out_testhost_d1_nb250_gh0_ser1_p0.txt' in e
                for e in events)
-    assert any('tycho_logs/d1_nb250_gh0_ser0_i90.0_20261010_120000' in e for e in events)
+    assert any('tycho_logs/d1_nb250_gh0_ser1_i90.0_20261010_120000' in e for e in events)
     log = next(work.glob('launch_tycho_*.log')).read_text()
     assert 'memory.max=8192000000' in log and 'memory.peak=2500000000' in log
-    assert (work / 'monitor_tycho_d1_nb250_gh0_ser0_i90.0_20261010_120000.log').exists()
+    assert (work / 'monitor_tycho_d1_nb250_gh0_ser1_i90.0_20261010_120000.log').exists()
 
 
 def test_two_workers_split_threads(tmp_path):
@@ -196,7 +196,7 @@ def test_two_workers_split_threads(tmp_path):
     for r in runs:
         assert r[r.index('--n_threads') + 1] == '2' and 'OMP=2' in r and 'OPENBLAS=2' in r
     assert 'CPUQuota=400%' in next(e for e in events if '--unit=' in e)
-    host = (work / 'out_testhost_d1_nb250_gh0_ser0.txt').read_text()
+    host = (work / 'out_testhost_d1_nb250_gh0_ser1.txt').read_text()
     assert '1.25p0' in host and '1.25p1' in host
 
 
@@ -205,30 +205,30 @@ def test_q1_mode_uses_q1_pool(tmp_path):
     assert result.returncode == 0, output(result)
     (argv,) = pythons(events)
     assert '--Q1' in argv and argv[argv.index('--incl') + 1] == '85.0'
-    assert (work / 'out_testhost_Q1d1_nb250_gh0_ser0.txt').exists()
-    assert '--unit=agama-tycho-Q1d1_nb250_gh0_ser0_i85p0-' in next(e for e in events if '--unit=' in e)
+    assert (work / 'out_testhost_Q1d1_nb250_gh0_ser1.txt').exists()
+    assert '--unit=agama-tycho-Q1d1_nb250_gh0_ser1_i85p0-' in next(e for e in events if '--unit=' in e)
 
 
 def test_resume_merges_previous_rows_and_keeps_checkpoint(tmp_path):
     def setup(work):
-        (work / 'out_testhost_d1_nb250_gh0_ser0_p0.txt').write_text('90.0 0.3 0 2 80 0.7 1.9 old t\n')
-        (work / 'checkpoint_testhost_d1_nb250_gh0_ser0_p0.pkl').write_bytes(b'x')
+        (work / 'out_testhost_d1_nb250_gh0_ser1_p0.txt').write_text('90.0 0.3 0 2 80 0.7 1.9 old t\n')
+        (work / 'checkpoint_testhost_d1_nb250_gh0_ser1_p0.pkl').write_bytes(b'x')
     result, events, work = run(tmp_path, '--threads=4', '--resume', setup=setup)
     assert result.returncode == 0, output(result)
     (argv,) = pythons(events)
     assert '--no-resume' not in argv and '--delete-checkpoint' not in argv
-    host = (work / 'out_testhost_d1_nb250_gh0_ser0.txt').read_text()
+    host = (work / 'out_testhost_d1_nb250_gh0_ser1.txt').read_text()
     assert host.count('HASH:') == 2 and 'RESUME-PRE' in host and '1.9 old' in host
 
 
 def test_merge_is_idempotent_by_hash(tmp_path):
     def setup(work):
-        (work / 'out_testhost_d1_nb250_gh0_ser0_p0.txt').write_text('1 2 3\n')
+        (work / 'out_testhost_d1_nb250_gh0_ser1_p0.txt').write_text('1 2 3\n')
         md5 = subprocess.run(['md5sum'], input='1 2 3\n', text=True, capture_output=True).stdout.split()[0]
-        (work / 'out_testhost_d1_nb250_gh0_ser0.txt').write_text(f'# HASH:{md5}\n1 2 3\n')
+        (work / 'out_testhost_d1_nb250_gh0_ser1.txt').write_text(f'# HASH:{md5}\n1 2 3\n')
     result, events, work = run(tmp_path, '--threads=4', setup=setup)
     assert result.returncode == 0, output(result)
-    host = (work / 'out_testhost_d1_nb250_gh0_ser0.txt').read_text()
+    host = (work / 'out_testhost_d1_nb250_gh0_ser1.txt').read_text()
     assert host.count('1 2 3') == 1 and host.count('HASH:') == 2
 
 
@@ -266,7 +266,7 @@ def test_worker_stop_codes_still_merge(tmp_path, code, message):
     result, events, work = run(tmp_path, '--threads=4', PY_EXIT=code)
     assert result.returncode == int(code)
     assert message in result.stdout
-    assert '1.25p0' in (work / 'out_testhost_d1_nb250_gh0_ser0.txt').read_text()
+    assert '1.25p0' in (work / 'out_testhost_d1_nb250_gh0_ser1.txt').read_text()
 
 
 def test_sigterm_to_launcher_is_forwarded_and_tee_survives(tmp_path):
@@ -290,7 +290,7 @@ def test_sigterm_to_launcher_is_forwarded_and_tee_survives(tmp_path):
     assert 'остановлен штатно' in out
     runlog = next(work.glob('runlog_p0_*.log')).read_text()
     assert 'checkpoint written p0' in runlog
-    assert '1.25p0' in (work / 'out_testhost_d1_nb250_gh0_ser0.txt').read_text()
+    assert '1.25p0' in (work / 'out_testhost_d1_nb250_gh0_ser1.txt').read_text()
 
 
 def test_no_sync_skips_launcher_uploads(tmp_path):
@@ -301,7 +301,7 @@ def test_no_sync_skips_launcher_uploads(tmp_path):
 
 def test_offline_never_calls_rclone_and_bundles_results(tmp_path):
     def setup(work):
-        (work / 'out_other_d1_nb250_gh0_ser0.txt').write_text('90 0.3 0 2 80 0.7 1.9 t\n')
+        (work / 'out_other_d1_nb250_gh0_ser1.txt').write_text('90 0.3 0 2 80 0.7 1.9 t\n')
         (work / '4UpsBoTorch_PCA_Sersic_x.txt').write_text('90 0.3 0 2 80 0.7 1.9 t\n')
     result, events, work = run(tmp_path, '--threads=4', '--offline', '--Q1', setup=setup)
     assert result.returncode == 0, output(result)
@@ -309,24 +309,24 @@ def test_offline_never_calls_rclone_and_bundles_results(tmp_path):
     (argv,) = pythons(events)
     assert '--offline' in argv and '--Q1' in argv
     log = next(work.glob('launch_tycho_*.log')).read_text()
-    assert 'out_*_d1_nb250_gh0_ser0*: 1' in log and '4UpsBoTorch_PCA_Sersic*: 1' in log
-    bundle = work / 'tycho_results_Q1d1_nb250_gh0_ser0_i90.0_20261010_120000.tar.gz'
+    assert 'out_*_d1_nb250_gh0_ser1*: 1' in log and '4UpsBoTorch_PCA_Sersic*: 1' in log
+    bundle = work / 'tycho_results_Q1d1_nb250_gh0_ser1_i90.0_20261010_120000.tar.gz'
     names = set(subprocess.run(['tar', '-tzf', str(bundle)], capture_output=True, text=True,
                                check=True).stdout.split())
-    assert {'out_testhost_Q1d1_nb250_gh0_ser0.txt', 'log_testhost_Q1d1_nb250_gh0_ser0_p0.txt',
-            'runlog_p0_Q1d1_nb250_gh0_ser0_i90.0_20261010_120000.log',
-            'monitor_tycho_Q1d1_nb250_gh0_ser0_i90.0_20261010_120000.log',
-            'launch_tycho_Q1d1_nb250_gh0_ser0_i90.0_20261010_120000.log'} <= names
+    assert {'out_testhost_Q1d1_nb250_gh0_ser1.txt', 'log_testhost_Q1d1_nb250_gh0_ser1_p0.txt',
+            'runlog_p0_Q1d1_nb250_gh0_ser1_i90.0_20261010_120000.log',
+            'monitor_tycho_Q1d1_nb250_gh0_ser1_i90.0_20261010_120000.log',
+            'launch_tycho_Q1d1_nb250_gh0_ser1_i90.0_20261010_120000.log'} <= names
     assert not any(n.endswith(('.npz', '.pkl')) for n in names)
 
 
 def test_offline_preflight_skips_rclone(tmp_path):
     def setup(work):
-        (work / 'out_other_Q1d1_nb250_gh0_ser0.txt').write_text('90 1.0 0 25 33.57 0.6 1.75 t\n')
+        (work / 'out_other_Q1d1_nb250_gh0_ser1.txt').write_text('90 1.0 0 25 33.57 0.6 1.75 t\n')
     result, events, _ = run(tmp_path, '--threads=4', '--offline', '--Q1', '--preflight', setup=setup)
     assert result.returncode == 0, output(result)
     assert not any(e.startswith('rclone') for e in events)
-    assert 'out_*_d1_nb250_gh0_ser0*: 1' in result.stdout
+    assert 'out_*_d1_nb250_gh0_ser1*: 1' in result.stdout
     assert 'холодный старт' in result.stdout
 
 
@@ -360,11 +360,11 @@ def test_models_mode_runs_sequentially_within_8gb_scope_and_bundles_offline(tmp_
         assert r[r.index('--n_threads') + 1] == '4' and 'OMP=4' in r and 'OPENBLAS=4' in r
     summary = (work / 'summary_multi_20261010_120000.txt').read_text()
     assert 'multi-model summary: 2 models' in summary and 'status=ok' in summary
-    bundle = work / 'tycho_results_multi_d1_nb250_gh0_ser0_n2_20261010_120000.tar.gz'
+    bundle = work / 'tycho_results_multi_d1_nb250_gh0_ser1_n2_20261010_120000.tar.gz'
     names = set(subprocess.run(['tar', '-tzf', str(bundle)], capture_output=True, text=True,
                                check=True).stdout.split())
-    assert {'out_testhost_d1_nb250_gh0_ser0_multi20261010_120000m0.txt',
-            'out_testhost_d1_nb250_gh0_ser0_multi20261010_120000m1.txt',
+    assert {'out_testhost_d1_nb250_gh0_ser1_multi20261010_120000m0.txt',
+            'out_testhost_d1_nb250_gh0_ser1_multi20261010_120000m1.txt',
             'summary_multi_20261010_120000.txt',
             'report_multi_20261010_120000_m0.json',
             'report_multi_20261010_120000_m0.txt'} <= names
@@ -414,7 +414,7 @@ def test_git_results_auto_detects_parent_results_repo_and_pushes(tmp_path):
     subprocess.run(['git', 'clone', str(remote), str(results)], check=True, capture_output=True)
     subprocess.run(['git', '-C', str(results), 'config', 'user.name', 'Test'], check=True)
     subprocess.run(['git', '-C', str(results), 'config', 'user.email', 'test@example.com'], check=True)
-    (results / 'out_prev_Q1d1_nb250_gh0_ser0.txt').write_text('90.0 1.0 0.0 25.0 33.57 0.6 1.75 t\n')
+    (results / 'out_prev_Q1d1_nb250_gh0_ser1.txt').write_text('90.0 1.0 0.0 25.0 33.57 0.6 1.75 t\n')
     subprocess.run(['git', '-C', str(results), 'add', '-A'], check=True)
     subprocess.run(['git', '-C', str(results), 'commit', '-m', 'init'], check=True, capture_output=True)
     subprocess.run(['git', '-C', str(results), 'push', '-u', 'origin', 'HEAD'], check=True, capture_output=True)
@@ -424,13 +424,13 @@ def test_git_results_auto_detects_parent_results_repo_and_pushes(tmp_path):
     assert not any(e.startswith('rclone ') for e in events)
     (argv,) = pythons(events)
     assert '--offline' in argv and '--Q1' in argv
-    assert not (work / 'out_prev_Q1d1_nb250_gh0_ser0.txt').exists()
-    merged = results / 'out_testhost_Q1d1_nb250_gh0_ser0.txt'
+    assert not (work / 'out_prev_Q1d1_nb250_gh0_ser1.txt').exists()
+    merged = results / 'out_testhost_Q1d1_nb250_gh0_ser1.txt'
     assert merged.exists() and not merged.is_symlink() and '1.25p0' in merged.read_text()
     verify = tmp_path / 'verify'
     subprocess.run(['git', 'clone', str(remote), str(verify)], check=True, capture_output=True)
-    assert '1.25p0' in (verify / 'out_testhost_Q1d1_nb250_gh0_ser0.txt').read_text()
-    assert len(list(verify.glob('logs/Q1d1_nb250_gh0_ser0_i90.0_*/log_testhost_Q1d1_nb250_gh0_ser0_p0.txt'))) == 1
+    assert '1.25p0' in (verify / 'out_testhost_Q1d1_nb250_gh0_ser1.txt').read_text()
+    assert len(list(verify.glob('logs/Q1d1_nb250_gh0_ser1_i90.0_*/log_testhost_Q1d1_nb250_gh0_ser1_p0.txt'))) == 1
 
 
 def test_l24_search_writes_isolated_history_in_git_results(tmp_path):
@@ -449,7 +449,7 @@ def test_l24_search_writes_isolated_history_in_git_results(tmp_path):
     assert result.returncode == 0, output(result)
     (argv,) = pythons(events)
     assert '--l24' in argv and '--offline' in argv
-    merged = results / 'out_testhost_d1_nb250_gh0_l24n184_ser0.txt'
+    merged = results / 'out_testhost_d1_nb250_gh0_l24n184_ser1.txt'
     assert merged.exists() and '1.25p0' in merged.read_text()
 
 
@@ -480,12 +480,12 @@ def test_models_ic_seeds_runs_paired_batch_and_routes_to_logs_seed(tmp_path):
         assert '--l24' in r
         assert r[r.index('--ic-seeds') + 1] == '1-20'
         assert r[r.index('--protocols') + 1] == 'exp'
-        assert r[r.index('--seed-file') + 1].endswith(f'seeds_testhost_d1_nb250_gh0_l24n184_ser0_multi20261010_120000m{i}.txt')
+        assert r[r.index('--seed-file') + 1].endswith(f'seeds_testhost_d1_nb250_gh0_l24n184_ser1_multi20261010_120000m{i}.txt')
         assert r[r.index('--orblib-dir') + 1] == str(work / f'orblib_seed/20261010_120000_m{i}')
         assert '--require-library' not in r
     assert not list(results.glob('out_testhost_*.txt'))
     assert not list(work.glob('seeds_*')) and not list(work.glob('out_*'))
-    seed_dir = results / 'logs/seed/seeds_multi_d1_nb250_gh0_l24n184_ser0_n2_20261010_120000'
+    seed_dir = results / 'logs/seed/seeds_multi_d1_nb250_gh0_l24n184_ser1_n2_20261010_120000'
     assert seed_dir.is_dir()
     assert len(list(seed_dir.glob('seeds_testhost_*.txt'))) == 2
     assert len(list(seed_dir.glob('seeds_testhost_*.tsv'))) == 2
@@ -519,7 +519,7 @@ def test_models_protocols_check_keeps_pool_clean_and_archives_side_files(tmp_pat
         assert '--require-library' in r and r[r.index('--orblib-dir') + 1] == str(work / 'orblib')
     assert not list(results.glob('out_testhost_*.txt'))
     assert not list(work.glob('out_*')) and not list(work.glob('single_*'))
-    log_dir = results / 'logs/multi_d1_nb250_gh0_l24n184_ser0_n2_20261010_120000'
+    log_dir = results / 'logs/multi_d1_nb250_gh0_l24n184_ser1_n2_20261010_120000'
     assert len(list(log_dir.glob('out_testhost_*_multi*.txt'))) == 2
     assert len(list(log_dir.glob('single_testhost_*_multi*.txt'))) == 2
     assert (log_dir / 'summary_multi_20261010_120000.json').exists()
@@ -574,9 +574,9 @@ def test_q_profile_runs_the_driver_in_one_8gb_scope_and_commits_the_state(tmp_pa
     assert result.returncode == 0, output(result)
     scope = next(e for e in events if e.startswith('systemd-run') and '--unit=' in e)
     assert 'MemoryMax=8589934592' in scope.split() and 'CPUQuota=400%' in scope.split()
-    assert '--unit=agama-tycho-qprofile_d1_nb250_gh0_l24n184_ser0_i90p0-20261010_120000' in scope
+    assert '--unit=agama-tycho-qprofile_d1_nb250_gh0_l24n184_ser1_i90p0-20261010_120000' in scope
     (argv,) = pythons(events)
-    name = 'qprofile_d1_nb250_gh0_l24n184_ser0_i90.0_20261010_120000'
+    name = 'qprofile_d1_nb250_gh0_l24n184_ser1_i90.0_20261010_120000'
     state = results / 'logs/qprofile' / name
     assert argv[argv.index('--state-dir') + 1] == str(state)
     assert argv[argv.index('--orblib-dir') + 1] == str(work / 'orblib_qprofile' / name)
@@ -597,7 +597,7 @@ def test_q_profile_runs_the_driver_in_one_8gb_scope_and_commits_the_state(tmp_pa
 
 
 def test_q_profile_resume_reuses_the_directory_and_offline_bundles_it(tmp_path):
-    name = 'qprofile_d1_nb250_gh0_l24n184_ser0_i90.0_20261001_000000'
+    name = 'qprofile_d1_nb250_gh0_l24n184_ser1_i90.0_20261001_000000'
 
     def setup(work):
         copy_driver(work)
@@ -666,7 +666,7 @@ def test_q_profile_rejects_invalid_combinations(tmp_path, extra_args):
 # --local-pca
 # --------------------------------------------------------------------------
 LP_BOX = '--box=Q=0.90:1.05,gh=0:0.20,rh=10:30,rho0=15:60'
-QSTATE = 'qprofile_d1_nb250_gh0_l24n184_ser0_i90.0_20261102_145506'
+QSTATE = 'qprofile_d1_nb250_gh0_l24n184_ser1_i90.0_20261102_145506'
 
 
 def copy_local_pca(work):
@@ -677,7 +677,7 @@ def copy_local_pca(work):
 def qprofile_state(harness_text):
     import hashlib
     import json
-    context = dict(exp_id='d1_nb250_gh0_l24n184_ser0', geom_hash='b99b4c93', evaluation_context='ctx',
+    context = dict(exp_id='d1_nb250_gh0_l24n184_ser1', geom_hash='b99b4c93', evaluation_context='ctx',
                    harness_sha256=hashlib.sha256(harness_text.encode()).hexdigest())
     bounds = {'Q': [0.05, 2.5], 'gh': [0.0, 1.6], 'rh': [0.5, 30.0], 'rho0': [10.0, 120.0], 'Upsilon': [0.1, 1.6]}
     record = dict(id=24, Q=0.95, params=dict(gh=0.0, rh=29.26, rho0=26.84), penalty=1.4793, status='ok',
@@ -699,10 +699,10 @@ def test_local_pca_runs_the_driver_in_one_8gb_scope_and_commits_the_state(tmp_pa
     assert result.returncode == 0, output(result)
     scope = next(e for e in events if e.startswith('systemd-run') and '--unit=' in e)
     assert 'MemoryMax=8589934592' in scope.split() and 'CPUQuota=400%' in scope.split()
-    assert '--unit=agama-tycho-localpca_d1_nb250_gh0_l24n184_ser0_i90p0-20261010_120000' in scope
+    assert '--unit=agama-tycho-localpca_d1_nb250_gh0_l24n184_ser1_i90p0-20261010_120000' in scope
     assert any(e.startswith('selftest ') and '--box Q=0.90:1.05,gh=0:0.20,rh=10:30,rho0=15:60' in e for e in events)
     (argv,) = pythons(events)
-    name = 'localpca_d1_nb250_gh0_l24n184_ser0_i90.0_20261010_120000'
+    name = 'localpca_d1_nb250_gh0_l24n184_ser1_i90.0_20261010_120000'
     state = results / 'logs/localpca' / name
     assert argv[2] == str(work / 'run_local_pca.py')
     assert argv[argv.index('--state-dir') + 1] == str(state)
@@ -724,7 +724,7 @@ def test_local_pca_runs_the_driver_in_one_8gb_scope_and_commits_the_state(tmp_pa
 
 
 def test_local_pca_resume_forwards_budget_and_bundles_offline(tmp_path):
-    name = 'localpca_d1_nb250_gh0_l24n184_ser0_i90.0_20261001_000000'
+    name = 'localpca_d1_nb250_gh0_l24n184_ser1_i90.0_20261001_000000'
 
     def setup(work):
         copy_local_pca(work)
@@ -887,7 +887,7 @@ def test_local_pca_fit_alpha_forwards_flags_everywhere_and_imports_no_priors(tmp
     (argv,) = pythons(events)
     assert '--fit-alpha' in argv and '--prior-states' not in argv
     assert ('--pca-components' in argv) == bool(pca)
-    name = 'localpca_alpha_d1_nb250_gh0_l24n184_ser0_i90.0_20261010_120000'
+    name = 'localpca_alpha_d1_nb250_gh0_l24n184_ser1_i90.0_20261010_120000'
     assert argv[argv.index('--state-dir') + 1] == str(results / 'logs/localpca' / name)
     assert argv[argv.index('--orblib-dir') + 1] == str(work / 'orblib_localpca' / name)
     assert argv[argv.index('--initial-points') + 1] == str(results / 'logs/localpca/alpha_initial.txt')
@@ -945,7 +945,7 @@ def test_rh_profile_passes_limits_inputs_and_delivers_nested_checkpoints_to_git(
     assert 'MemoryMax=47244640256' in scope.split() and 'CPUQuota=1600%' in scope.split()
     assert 'MemorySwapMax=0' in scope
     (argv,) = pythons(events)
-    name = 'rhprofile_d1_nb250_gh0_l24n184_ser0_i90.0_20261010_120000'
+    name = 'rhprofile_d1_nb250_gh0_l24n184_ser1_i90.0_20261010_120000'
     assert argv[2] == str(work / 'run_rh_profile.py')
     assert argv[argv.index('--state-dir') + 1] == str(results / 'logs/rhprofile' / name)
     assert argv[argv.index('--orblib-dir') + 1] == str(work / 'orblib_rhprofile' / name)

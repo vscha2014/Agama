@@ -110,9 +110,10 @@ parser.add_argument('--rings', dest='rings', default='greedy', choices=('greedy'
 parser.add_argument('--r-max', dest='r_max', default=None,
                     help='Новые режимы: отсечка звёзд по эллиптическому радиусу, кпк (по умолчанию '
                          '2.1, как в legacy); none = без отсечки.')
-parser.add_argument('--ser-id', dest='ser_id', type=int, default=0,
-                    help='Реализация возмущения параметров Серсика в пределах ошибок. '
-                         '0 = номинал (пока реализован только 0).')
+parser.add_argument('--ser-id', dest='ser_id', type=int, default=1,
+                    help='Набор параметров Серсика. 1 = номинал: scaleRadius AGAMA = R_e = 20.1′ '
+                         '(проекционный радиус половинной массы; DECISIONS 2026-11-22). 0 = прежнее '
+                         'ошибочное 16.4′ (r_s статьи как R_e) — отвергается; >1 — возмущения (future).')
 parser.add_argument('--save-orblib', action='store_true',
                     help='Сохранять библиотеку орбит (matrices+ic) для каждой модели '
                          '(savez_compressed, локально в --orblib-dir).')
@@ -200,21 +201,26 @@ N_BIN       = args.n_bin if args.n_bin is not None else (250 if DATA_SYM == 'leg
 N_APERTURES = args.n_apertures if (DATA_SYM != 'legacy' and N_BIN is None) else None
 NB_TAG      = f"nb{N_BIN}" if N_APERTURES is None else f"nbA{N_APERTURES}"
 GH_ID       = args.gh_id             # определение наблюдательных GH (см. GH_VARIANTS)
-SER_ID      = args.ser_id            # 0 = номинальный Серсик; >0 = реализация возмущения (future)
+SER_ID      = args.ser_id            # 1 = номинальный Серсик (R_e 20.1′); >1 = возмущения (future)
 SAVE_ORBLIB = args.save_orblib       # сохранять библиотеку орбит для каждой модели
 ORBLIB_DIR  = args.orblib_dir
 REUSE_ORBLIB = args.reuse_orblib     # lookup сохранённых библиотек перед agama.orbit
 orblib_counter = 0                   # сквозной счётчик сохранённых библиотек орбит
 orblib_archived_rebuilds = 0         # архивирована, но локально нет → пересчёт без сохранения
 
-# Пункт 4 (возмущение Серсика) — задел для дальнейшей доработки.
-# Пока реализован только номинал (id=0); запуск с id>0 дал бы результат,
-# ИДЕНТИЧНЫЙ номиналу, но под другим тегом — это ввело бы в заблуждение.
-if SER_ID != 0:
+# ser_id=0 — библиотеки/история с scaleRadius = 16.4′ (r_s Wang et al. 2019, ошибочно
+# переданный как R_e): несовместимы с номиналом, этим кодом не пишутся и не читаются.
+# Пункт 4 (возмущение Серсика, id>1) — задел для дальнейшей доработки; запуск с ним дал бы
+# результат, ИДЕНТИЧНЫЙ номиналу, но под другим тегом — это ввело бы в заблуждение.
+if SER_ID == 0:
+    parser.error('--ser-id 0 (scaleRadius 16.4′ = r_s, переданный как R_e) упразднён: '
+                 'номинал ser_id=1, R_e = 20.1′ (DECISIONS 2026-11-22)')
+if SER_ID != 1:
     raise NotImplementedError(
-        "Возмущение Серсика (ser_id>0) ещё не реализовано. "
+        "Возмущение Серсика (ser_id>1) ещё не реализовано. "
         "Идентификатор его резервирует для дальнейшей доработки. "
-        "Сейчас запускайте только с ser_id=0.")
+        "Сейчас запускайте только с ser_id=1.")
+SERSIC_RE_ARCMIN = 20.1   # = scaleRst в угловых минутах; пишется в .npz и сверяется при reuse
 # gh_id -> (symmetry Target данных, symmetry модельных Target, парный шум дубля).
 # gh_id=1/2/3/4 — диагностика Q34/Q35/Q36 (DECISIONS 2026-11-12/13), не одобренное определение.
 GH_VARIANTS = {0: ('t', 't', False), 1: ('n', 't', True), 2: ('n', 'n', True), 3: ('t', 't', True),
@@ -1213,7 +1219,10 @@ class OrblibBusyError(RuntimeError):
 _ORBLIB_BUILD_TTL_SEC = 7200
 
 massSt    = 14.0
-scaleRst  =  sc*16.4/60
+# scaleRadius Sersic в AGAMA = R_e, проекционный радиус половинной массы (src/potential_spheroid.h).
+# 20.1′ = R_e профиля Wang et al. 2019 (r_s = 16.4′, m = 0.80); прежнее 16.4′ было r_s (DECISIONS 2026-11-22).
+scaleRst  =  sc*20.1/60
+print(f"Sersic: R_e={SERSIC_RE_ARCMIN}′ = {scaleRst:.6f} kpc, ser_id={SER_ID}")
 
 
 Upsilon_start = [1.0]
@@ -1971,6 +1980,8 @@ def halo_IC_lib_weights_pca_fixed(pc_coords, model_data, bounds_original,
                 _expected.update(halo_shape)
                 if globals().get('DSYM_TAG'):
                     _expected['dsym_code'] = DSYM_CODE
+                if globals().get('SERSIC_RE_ARCMIN') is not None:   # R_e Серсика (ser_id=1)
+                    _expected['sersic_re_arcmin'] = SERSIC_RE_ARCMIN
                 _archived = store.archived(_ol_name, _expected)
                 _bytes = int(1.1 * 8 * numOrbits * (7 + sum(len(d.target) for d in datasets))) + 1048576
                 _storage_claim = store.claim(_ol_name, 0 if _archived or os.path.exists(_ol_path) else _bytes)
@@ -2004,6 +2015,9 @@ def halo_IC_lib_weights_pca_fixed(pc_coords, model_data, bounds_original,
                     _meta_exp['dsym_code'] = DSYM_CODE if globals().get('DSYM_TAG') else None
                     _meta['intTime'] = float(_npz['intTime']) if 'intTime' in _npz.files else None
                     _meta_exp['intTime'] = float(intTime)
+                    _meta['sersic_re_arcmin'] = (float(_npz['sersic_re_arcmin'])
+                                                 if 'sersic_re_arcmin' in _npz.files else None)
+                    _meta_exp['sersic_re_arcmin'] = globals().get('SERSIC_RE_ARCMIN')
                     if _meta == _meta_exp:
                         matrices = [numpy.asarray(_npz['matrix_dens']),
                                     numpy.asarray(_npz['matrix_kinem'])]
@@ -2115,6 +2129,8 @@ def halo_IC_lib_weights_pca_fixed(pc_coords, model_data, bounds_original,
                                              degree=degree, ghorder=ghorder,
                                              n_bin=N_BIN, double=int(DOUBLE), ser_id=SER_ID,
                                              **({'dsym_code': DSYM_CODE} if globals().get('DSYM_TAG') else {}),
+                                             **({'sersic_re_arcmin': SERSIC_RE_ARCMIN}
+                                                if globals().get('SERSIC_RE_ARCMIN') is not None else {}),
                                              **halo_shape))
                                     _fh.flush()
                                     os.fsync(_fh.fileno())

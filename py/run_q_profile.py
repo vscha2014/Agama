@@ -877,6 +877,8 @@ def save_library(mod, storage, capture, Q, params, penalty, shared_dir, save_bel
                    numOrbits=len(ic), trajsize=mod.TRAJSIZE_STORED, intTime=defaults['intTime'].default,
                    gridv=mod.gridv, degree=mod.degree, ghorder=mod.ghorder, n_bin=mod.N_BIN,
                    double=int(mod.DOUBLE), ser_id=mod.SER_ID)
+    if getattr(mod, 'SERSIC_RE_ARCMIN', None) is not None:
+        scalars['sersic_re_arcmin'] = mod.SERSIC_RE_ARCMIN
     scalars.update(shape)
     expected = {k: v for k, v in scalars.items() if k not in ('gridv', 'trajsize')}
     expected.update(gridv_md5=hashlib.md5(numpy.asarray(mod.gridv).tobytes()).hexdigest(),

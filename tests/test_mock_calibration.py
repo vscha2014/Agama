@@ -207,7 +207,7 @@ def write_report(tmp_path, name, variants, status='ok', libdir='libs', int_time=
         for variant in variants:
             path = f'{libdir}/orblib_{point}_geom{geoms[variant]}_{variant}.npz'
             numpy.savez(tmp_path / path, n_bin=109, dsym_code=mc.dsym_code(report['variants'][variant]),
-                        intTime=int_time, numOrbits=100000,
+                        intTime=int_time, numOrbits=100000, **mc.SERSIC_META,
                         ic=(ic if ic is not None else numpy.zeros((3, 6))) + (point == 'nearsph'))
             results[variant] = dict(library=path, penalty=20.0 + len(variant), upsilon=0.6, int_time=int_time)
         report['points'][point] = dict(params=dict(Q=0.3 if point == 'compact' else 0.99),
@@ -258,7 +258,7 @@ def test_report_reading_and_library_validation(tmp_path):
         mc.load_config(no_e3)
 
 
-@pytest.mark.parametrize('damage', ['status', 'n_bin', 'ic', 'geom', 'int_time'])
+@pytest.mark.parametrize('damage', ['status', 'n_bin', 'ic', 'geom', 'int_time', 'sersic16.4'])
 def test_validation_rejects_inconsistent_inputs(tmp_path, damage):
     write_report(tmp_path, 'scan.json', mc.SCAN_VARIANTS, status='failed' if damage == 'status' else 'ok')
     args = args_for(tmp_path, '--experiments', 'E1,E2', '--dry-run')
@@ -272,7 +272,12 @@ def test_validation_rejects_inconsistent_inputs(tmp_path, damage):
     if damage == 'n_bin':
         lib['n_bin'] = 57
     elif damage == 'ic':
-        numpy.savez(path, n_bin=109, dsym_code=321, intTime=200.0, numOrbits=100000, ic=numpy.ones((3, 6)) * 7)
+        numpy.savez(path, n_bin=109, dsym_code=321, intTime=200.0, numOrbits=100000, ic=numpy.ones((3, 6)) * 7,
+                    **mc.SERSIC_META)
+    elif damage == 'sersic16.4':          # legacy library: ser_id 0, no sersic_re_arcmin
+        with numpy.load(path) as npz:
+            ic = npz['ic']
+        numpy.savez(path, n_bin=109, dsym_code=321, intTime=200.0, numOrbits=100000, ser_id=0, ic=ic)
     elif damage == 'geom':
         lib['geom'] = 'deadbeef'
     else:

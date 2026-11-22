@@ -43,8 +43,8 @@ def test_expanded_search_bounds(q1):
 def functions(*names, q1=True, **extra):
     namespace = dict(numpy=numpy, os=os, glob=glob, hashlib=hashlib,
                      datetime=datetime, pickle=pickle, Q1=q1,
-                     hostname_proc='test_Q1d1_nb250_gh0_ser0_p0', incl=90.0,
-                     EXP_ID='Q1d1_nb250_gh0_ser0', **extra)
+                     hostname_proc='test_Q1d1_nb250_gh0_ser1_p0', incl=90.0,
+                     EXP_ID='Q1d1_nb250_gh0_ser1', **extra)
     nodes = [node for node in TREE.body
              if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SCRIPT), 'exec'), namespace)
@@ -63,24 +63,38 @@ def configuration(monkeypatch, *args):
     return namespace
 
 
+def test_sersic_scale_radius_is_the_effective_radius_20p1_arcmin(monkeypatch):
+    """AGAMA Sersic scaleRadius = R_e (projected half-mass): 20.1′, ser_id=1; the superseded
+    16.4′ (r_s passed as R_e, ser_id=0) is refused (DECISIONS 2026-11-22)."""
+    cfg = configuration(monkeypatch)
+    assert cfg['SER_ID'] == 1 and cfg['SERSIC_RE_ARCMIN'] == 20.1
+    scale = next(node.value for node in TREE.body if isinstance(node, ast.Assign)
+                 and ast.unparse(node.targets[0]) == 'scaleRst')
+    assert ast.unparse(scale) == 'sc * 20.1 / 60'
+    with pytest.raises(SystemExit):
+        configuration(monkeypatch, '--ser-id', '0')
+    with pytest.raises(NotImplementedError):
+        configuration(monkeypatch, '--ser-id', '2')
+
+
 def test_cli_and_shared_history_with_separate_writers(monkeypatch):
     free = configuration(monkeypatch)
     fixed = configuration(monkeypatch, '--Q1')
     assert fixed['DOUBLE'] is True
-    assert fixed['EXP_ID'] == 'Q1d1_nb250_gh0_ser0'
-    assert free['EXP_ID'] == 'd1_nb250_gh0_ser0'
+    assert fixed['EXP_ID'] == 'Q1d1_nb250_gh0_ser1'
+    assert free['EXP_ID'] == 'd1_nb250_gh0_ser1'
     assert fixed['storage_patterns'] == free['storage_patterns']
     assert fixed['host_patterns'] == free['host_patterns']
     for suffix in ['', '_p0', '_p12']:
         for tag in [fixed['EXP_ID'], free['EXP_ID']]:
             name = f'out_other_{tag}{suffix}.txt'
             assert any(fnmatch.fnmatch(name, p) for p in fixed['storage_patterns'])
-    for tag in ['d0_nb250_gh0_ser0', 'Q1d0_nb250_gh0_ser0', 'd1_nb2500_gh0_ser0',
-                'd1_nb250_gh1_ser0', 'd1_nb250_gh0_ser1', 'Q1d1_nb200_gh0_ser0']:
+    for tag in ['d0_nb250_gh0_ser1', 'Q1d0_nb250_gh0_ser1', 'd1_nb2500_gh0_ser1',
+                'd1_nb250_gh1_ser1', 'd1_nb250_gh0_ser0', 'Q1d1_nb200_gh0_ser1']:
         assert not any(fnmatch.fnmatch(f'out_other_{tag}_p0.txt', p)
                        for p in fixed['storage_patterns'])
     undoubled = configuration(monkeypatch, '--no-double')
-    assert not any(fnmatch.fnmatch('out_other_Q1d0_nb250_gh0_ser0_p0.txt', p)
+    assert not any(fnmatch.fnmatch('out_other_Q1d0_nb250_gh0_ser1_p0.txt', p)
                    for p in undoubled['storage_patterns'])
     assert fixed['UpsFile'] != free['UpsFile']
     assert fixed['hostname_proc'] != free['hostname_proc']
@@ -262,7 +276,7 @@ def test_history_reads_both_modes_without_dedup(tmp_path, monkeypatch, q1):
                    load_from_yadisk=lambda *a, **kw: calls.append(kw))
     for host, suffix in [('testhost', '_p0'), ('other', '')]:
         for prefix in ['', 'Q1']:
-            name = f'out_{host}_{prefix}d1_nb250_gh0_ser0{suffix}.txt'
+            name = f'out_{host}_{prefix}d1_nb250_gh0_ser1{suffix}.txt'
             content = '90 1 0.4 1.5 70 0.6 1\n80 1 0.4 1.5 70 0.6 0.1\n'
             if not prefix:
                 content += '90 0.5 0.4 1.5 70 0.6 0.1\n'
@@ -281,7 +295,7 @@ def test_history_reads_both_modes_without_dedup(tmp_path, monkeypatch, q1):
     own_excluded, _ = read(patterns, host_patterns, 90, return_full=True,
                            exclude_suffix=config['hostname_proc'])
     assert len(own_excluded) == expected - (1 if q1 else 2)
-    with (tmp_path / 'out_other_Q1d1_nb250_gh0_ser0.txt').open('a') as stream:
+    with (tmp_path / 'out_other_Q1d1_nb250_gh0_ser1.txt').open('a') as stream:
         stream.write('90 1 0.8 2 90 0.6 0.7\n')
     fresh, _ = read(patterns, host_patterns, 90, return_full=True, exclude_suffix=None)
     assert len(fresh) == expected + 1
@@ -296,12 +310,12 @@ def test_shared_yadisk_refresh_protects_both_local_modes(tmp_path, monkeypatch, 
     for host in ['testhost', 'other']:
         for prefix in ['', 'Q1']:
             for suffix in ['', '_p0']:
-                name = f'out_{host}_{prefix}d1_nb250_gh0_ser0{suffix}.txt'
+                name = f'out_{host}_{prefix}d1_nb250_gh0_ser1{suffix}.txt'
                 (tmp_path / name).write_text('90 1 0.4 1.5 70 0.6 1\n')
                 remote[name] = '90 1 0.4 1.5 70 0.6 0.8\n'
                 if host == 'testhost':
                     own.append(name)
-    remote['out_other_d0_nb250_gh0_ser0.txt'] = 'incompatible experiment'
+    remote['out_other_d0_nb250_gh0_ser1.txt'] = 'incompatible experiment'
 
     def run(command, **kwargs):
         calls.append(command)
@@ -320,10 +334,10 @@ def test_shared_yadisk_refresh_protects_both_local_modes(tmp_path, monkeypatch, 
     read(config['storage_patterns'], config['host_patterns'], 90,
          exclude_suffix=None, notify=False)
     copied = [cmd[3] for cmd in calls if cmd[1] == 'copyto']
-    assert set(copied) == set(remote) - set(own) - {'out_other_d0_nb250_gh0_ser0.txt'}
+    assert set(copied) == set(remote) - set(own) - {'out_other_d0_nb250_gh0_ser1.txt'}
     assert all(Path(name).read_text().endswith('0.6 1\n') for name in own)
-    assert not Path('out_other_d0_nb250_gh0_ser0.txt').exists()
-    name = 'out_other_Q1d1_nb250_gh0_ser0.txt'
+    assert not Path('out_other_d0_nb250_gh0_ser1.txt').exists()
+    name = 'out_other_Q1d1_nb250_gh0_ser1.txt'
     remote[name] += '90 1 0.8 2 90 0.6 0.7\n'
     data, _ = read(config['storage_patterns'], config['host_patterns'], 90,
                    return_full=True, exclude_suffix=None, notify=False)
@@ -364,9 +378,9 @@ def test_offline_never_calls_rclone_and_sends_no_sync_alarm(tmp_path, monkeypatc
 def test_nearest_incl_uses_shared_history_with_q_filter(tmp_path, monkeypatch, q1):
     monkeypatch.chdir(tmp_path)
     config = configuration(monkeypatch, *(['--Q1'] if q1 else []))
-    Path('out_other_d1_nb250_gh0_ser0.txt').write_text(
+    Path('out_other_d1_nb250_gh0_ser1.txt').write_text(
         '89 0.5 0.4 1.5 70 0.6 0.1\n88 1 0.4 1.5 70 0.6 0.8\n')
-    Path('out_another_Q1d1_nb250_gh0_ser0_p0.txt').write_text(
+    Path('out_another_Q1d1_nb250_gh0_ser1_p0.txt').write_text(
         '88 1 0.8 2 90 0.6 0.7\n')
     calls = []
     ns = functions('find_nearest_incl_data', q1=q1,
@@ -501,11 +515,11 @@ def test_launcher_with_mocked_external_commands(tmp_path, resume, exit_code):
     config = tmp_path / '.config/rclone'
     config.mkdir(parents=True)
     (config / 'rclone.conf').touch()
-    exp_id = 'Q1d1_nb250_gh0_ser0'
+    exp_id = 'Q1d1_nb250_gh0_ser1'
     checkpoint = tmp_path / f'checkpoint_testhost_{exp_id}_p0.pkl'
     if resume:
         checkpoint.write_bytes(b'mock checkpoint, never unpickled')
-    other = tmp_path / 'reservations_i90.0_d1_nb250_gh0_ser0'
+    other = tmp_path / 'reservations_i90.0_d1_nb250_gh0_ser1'
     other.mkdir()
     untouched = other / 'active.resv'
     untouched.write_text('another experiment')
@@ -609,7 +623,7 @@ def test_pca_weight_blocks_handle_observed_large_penalties(function_name):
 def seed_namespace(tmp_path, monkeypatch, outcome=107.0, extra_functions=()):
     monkeypatch.chdir(tmp_path)
     evaluated, reserved, released, syncs = [], [], [], []
-    history = tmp_path / 'out_test_Q1d1_nb250_gh0_ser0_p0.txt'
+    history = tmp_path / 'out_test_Q1d1_nb250_gh0_ser1_p0.txt'
     ns = functions('seed_q1_from_nearest_q', 'load_prior_candidates_from_patterns',
                    '_params_to_dummy_pc', 'orblib_key', 'OrblibBusyError', *extra_functions,
                    DOUBLE=True, N_BIN=250, SER_ID=0, GEOM_HASH='test', ORBLIB_DIR='orblib',
@@ -1110,7 +1124,7 @@ def test_launcher_git_results_mode_uses_local_store_and_pushes_to_git(tmp_path):
     subprocess.run(['git', 'clone', str(remote), str(results)], check=True, capture_output=True)
     subprocess.run(['git', '-C', str(results), 'config', 'user.name', 'Test'], check=True)
     subprocess.run(['git', '-C', str(results), 'config', 'user.email', 'test@example.com'], check=True)
-    (results / 'out_prev_Q1d1_nb250_gh0_ser0.txt').write_text('90 1 0.0 25.0 33.57 0.6 1.75\n')
+    (results / 'out_prev_Q1d1_nb250_gh0_ser1.txt').write_text('90 1 0.0 25.0 33.57 0.6 1.75\n')
     subprocess.run(['git', '-C', str(results), 'add', '-A'], check=True)
     subprocess.run(['git', '-C', str(results), 'commit', '-m', 'init'], check=True, capture_output=True)
     subprocess.run(['git', '-C', str(results), 'push', '-u', 'origin', 'HEAD'], check=True, capture_output=True)
@@ -1148,31 +1162,31 @@ source "$0" "$@"
     assert 'UNEXPECTED' not in calls
     assert '--offline' in calls and '--stream-orblib' not in calls
     assert 'ORBLIB_LOCAL_STORE=1' in calls and 'RESULTS_DIR=/results' in calls
-    assert not (work / 'out_prev_Q1d1_nb250_gh0_ser0.txt').exists()
-    merged = results / 'out_testhost_Q1d1_nb250_gh0_ser0.txt'
+    assert not (work / 'out_prev_Q1d1_nb250_gh0_ser1.txt').exists()
+    merged = results / 'out_testhost_Q1d1_nb250_gh0_ser1.txt'
     assert merged.exists() and not merged.is_symlink()
     assert '90 1 0.0 28.0 43.5 0.46 1.53' in merged.read_text()
     verify = tmp_path / 'verify'
     subprocess.run(['git', 'clone', str(remote), str(verify)], check=True, capture_output=True)
-    assert '90 1 0.0 28.0 43.5 0.46 1.53' in (verify / 'out_testhost_Q1d1_nb250_gh0_ser0.txt').read_text()
-    assert len(list(verify.glob('logs/Q1d1_nb250_gh0_ser0_i90.0_*/log_testhost_Q1d1_nb250_gh0_ser0_p0.txt'))) == 1
+    assert '90 1 0.0 28.0 43.5 0.46 1.53' in (verify / 'out_testhost_Q1d1_nb250_gh0_ser1.txt').read_text()
+    assert len(list(verify.glob('logs/Q1d1_nb250_gh0_ser1_i90.0_*/log_testhost_Q1d1_nb250_gh0_ser1_p0.txt'))) == 1
 
 
 def test_l24_isolates_freeq_history_and_preserves_q1_orblib_key(monkeypatch):
     cfg = configuration(monkeypatch, '--l24')
     assert (cfg['POT_LMAX'], cfg['POT_NGRID'], cfg['POT_TAG']) == (24, 184, '_l24n184')
-    assert cfg['HISTORY_ID'] == 'd1_nb250_gh0_l24n184_ser0'
-    assert cfg['EXP_ID'] == 'd1_nb250_gh0_l24n184_ser0'
-    assert cfg['history_ids'] == ['d1_nb250_gh0_l24n184_ser0']
+    assert cfg['HISTORY_ID'] == 'd1_nb250_gh0_l24n184_ser1'
+    assert cfg['EXP_ID'] == 'd1_nb250_gh0_l24n184_ser1'
+    assert cfg['history_ids'] == ['d1_nb250_gh0_l24n184_ser1']
     assert any('4UpsBoTorch_PCA_Sersic*.txt' in p for p in cfg['prior_seed_patterns'])
-    assert any('out_*_d1_nb250_gh0_ser0.txt' in p for p in cfg['prior_seed_patterns'])
-    assert any('out_*_d1_nb250_gh0_ser0_*.txt' in p for p in cfg['prior_seed_patterns'])
-    ns = functions('orblib_key', q1=False, DOUBLE=True, N_BIN=250, SER_ID=0,
+    assert any('out_*_d1_nb250_gh0_ser1.txt' in p for p in cfg['prior_seed_patterns'])
+    assert any('out_*_d1_nb250_gh0_ser1_*.txt' in p for p in cfg['prior_seed_patterns'])
+    ns = functions('orblib_key', q1=False, DOUBLE=True, N_BIN=250, SER_ID=1,
                    GEOM_HASH='b99b4c93', ORBLIB_DIR='orblib', POT_TAG='_l24n184')
     name_freeq, _ = ns['orblib_key'](0.267119, 0.0, 2.4142, 90.443)
     name_q1, _ = ns['orblib_key'](1.0, 0.0, 28.0, 43.5)
-    assert '_ser0_l24n184_geomb99b4c93_' in name_freeq
-    assert '_ser0_geomb99b4c93_' in name_q1 and '_l24n184' not in name_q1
+    assert '_ser1_l24n184_geomb99b4c93_' in name_freeq
+    assert '_ser1_geomb99b4c93_' in name_q1 and '_l24n184' not in name_q1
 
 
 def test_seed_points_from_patterns_filters_q1_existing_and_stops_at_min_total(tmp_path, monkeypatch):

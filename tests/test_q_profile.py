@@ -637,13 +637,13 @@ def fake_module(tmp_path):
 
     def orblib_key(Q, gh, rh, rho0):
         digest = hashlib.md5(f'{Q:.6g}_{gh:.6g}_{rh:.6g}_{rho0:.6g}'.encode()).hexdigest()[:10]
-        name = f'orblib_i90.0_d1_nb250_ser0_l24n184_geomabcdef12_{digest}.npz'
+        name = f'orblib_i90.0_d1_nb250_ser1_l24n184_geomabcdef12_{digest}.npz'
         return name, str(tmp_path / 'isolated' / name)
 
     return SimpleNamespace(orblib_key=orblib_key, write_orblib_npz=_writer_namespace()['write_orblib_npz'],
                            halo_IC_lib_weights_pca_fixed=halo_IC_lib_weights_pca_fixed, incl=90.0,
                            TRAJSIZE_STORED=0, gridv=numpy.linspace(-25, 25, 51), degree=2, ghorder=6,
-                           N_BIN=250, DOUBLE=True, SER_ID=0)
+                           N_BIN=250, DOUBLE=True, SER_ID=1, SERSIC_RE_ARCMIN=20.1)
 
 
 def _capture(n=5):
@@ -665,6 +665,7 @@ def test_save_library_writes_a_valid_standard_library_once(tmp_path):
     assert info['md5'] == storage.file_hash(path) and info['size'] == path.stat().st_size
     meta = storage.metadata(path)
     assert meta['Q'] == 0.5 and meta['rho0'] == 50.0 and meta['numOrbits'] == 5 and meta['intTime'] == 100.0
+    assert meta['ser_id'] == 1 and meta['sersic_re_arcmin'] == 20.1
     assert not list(shared.glob('*.tmp'))
     before = path.read_bytes()
     again = rqp.save_library(mod, storage, _capture(), 0.5, params, 1.9, str(shared), 3.5, 0)

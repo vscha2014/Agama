@@ -52,7 +52,7 @@ POT_LMAX=4
 POT_NGRID=23
 NBIN=250
 GHID=0
-SERID=0
+SERID=1
 
 for arg in "$@"; do
     case $arg in
@@ -70,7 +70,7 @@ for arg in "$@"; do
                 '  --no-git-results Отключить автопереключение на ../results и использовать rclone.' \
                 '  --resume       Продолжить с checkpoint выбранного режима.' \
                 '  --no-shutdown  Не выключать VM после завершения.' \
-                'По умолчанию: свободный Q, d1, incl=90, gh-id=0, ser-id=0.' \
+                'По умолчанию: свободный Q, d1, incl=90, gh-id=0, ser-id=1.' \
                 'Новые .npz выгружаются по мере готовности; старые tar не скачиваются.' \
                 'После отказа доставки: завершение текущих моделей, checkpoint, выключение VM.' \
                 'ORBLIB_FILE_TIMEOUT=900 (сек), ORBLIB_UPLOAD_ATTEMPTS=3, ORBLIB_RESERVE_BYTES=2000000000.' \

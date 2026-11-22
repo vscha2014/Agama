@@ -17,7 +17,7 @@
 #
 # After the containers:
 #   * summary = concatenated per-model text reports;
-#   * history: out_<host>_d1_nb250_gh0_ser0_multi<TS>m<i>.txt uploaded AS-IS to
+#   * history: out_<host>_d1_nb250_gh0_ser1_multi<TS>m<i>.txt uploaded AS-IS to
 #     galAgama/ (unique names in the d1 pool); reports, logs, models file →
 #     galAgama/single_model/<RUN_TAG>_<TS>/;
 #   * every model's orbit library → shared catalog galAgama/orblib via
@@ -63,7 +63,7 @@ for arg in "$@"; do
                 '  --no-upload      Не выгружать .npz в общий каталог galAgama/orblib.' \
                 '  --preflight      Все модели без интегрирования: импорт, геометрия, имя библиотеки;' \
                 '                   без выгрузки истории/.npz и без выключения.' \
-                'Конфигурация d1_nb250_gh0_ser0. Число моделей ≤ nproc; ядра делятся поровну.' \
+                'Конфигурация d1_nb250_gh0_ser1. Число моделей ≤ nproc; ядра делятся поровну.' \
                 'Память: ORBLIB_SWAPFILE=16G, ORBLIB_MEM_LIMIT, ORBLIB_SAVE_SLOTS=2, ORBLIB_MIN_AVAIL_MB=2048,' \
                 '  ORBLIB_PSI_LIMIT=20, ORBLIB_PSI_SAMPLES=3, ORBLIB_STALL_TIMEOUT=3600, ORBLIB_STOP_GRACE=1800.' \
                 'Диск: SINGLE_BYTES_PER_REPEAT=2000000000 на модель сверх ORBLIB_RESERVE_BYTES=2000000000.'
@@ -163,7 +163,7 @@ if [ "$POT_LMAX" -ne 4 ] || [ "$POT_NGRID" -ne 23 ]; then
     POT_TAG="_l${POT_LMAX}n${POT_NGRID}"
 fi
 # Конфигурация штатного свободного поиска (как в проде: удвоение, n_bin=250).
-EXP_ID="d1_nb250_gh0${POT_TAG}_ser0"
+EXP_ID="d1_nb250_gh0${POT_TAG}_ser1"
 [ "$Q1" -eq 1 ] && EXP_ID="Q1${EXP_ID}"
 RUN_TAG="multi_${EXP_ID}_n${NMODELS}"
 SINGLE_ROOT="${WORK_DIR}/orblib_single"

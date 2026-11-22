@@ -48,6 +48,7 @@ ALL_EXPERIMENTS = EXPERIMENTS + ('E1N',)   # E1N: paired 'none' refit of the A25
 DSYM_ORDER = (('legacy', 'none', 'point', 'bi'), ('t', 'a', 'n'))
 TOL_P_REL, TOL_UPS = 1e-6, 1e-6
 GEOM_RE = re.compile(r'_geom([0-9a-f]+)_')
+SERSIC_META = dict(ser_id=1, sersic_re_arcmin=20.1)   # harness nominal Sersic (R_e 20.1′, DECISIONS 2026-11-22)
 
 
 class ConfigError(RuntimeError):
@@ -141,8 +142,10 @@ def validate_libraries(cfg, base_dir, num_orbits=100000):
             raise ConfigError(f'{key}: GEOM_HASH of {path} differs from the report ({lib["geom"]})')
         with numpy.load(path) as npz:
             meta = {k: npz[k].item() for k in ('n_bin', 'dsym_code', 'intTime', 'numOrbits')}
+            meta.update({k: npz[k].item() if k in npz.files else None for k in ('ser_id', 'sersic_re_arcmin')})
             ic_hash[key] = hashlib.md5(numpy.ascontiguousarray(npz['ic']).tobytes()).hexdigest()
-        expected = dict(n_bin=lib['n_bin'], dsym_code=lib['dsym_code'], intTime=cfg['int_time'], numOrbits=num_orbits)
+        expected = dict(n_bin=lib['n_bin'], dsym_code=lib['dsym_code'], intTime=cfg['int_time'], numOrbits=num_orbits,
+                        **SERSIC_META)
         if meta != expected:
             raise ConfigError(f'{key}: metadata {meta} != expected {expected}')
         info[key_name(key)] = dict(path=path, size_mb=os.path.getsize(path) / 1e6)

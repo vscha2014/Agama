@@ -13,7 +13,7 @@
 #
 # Orbit libraries: --save-orblib --reuse-orblib, kept LOCALLY (no
 # --stream-orblib, no cloud catalog). History: experimental d1 pool
-# out_<host>_d1_nb250_gh0_ser0[_pN].txt (Q1d1_* with --Q1), merged and
+# out_<host>_d1_nb250_gh0_ser1[_pN].txt (Q1d1_* with --Q1), merged and
 # uploaded to galAgama/ like launch_orblib_exp.sh does.
 set -euo pipefail
 
@@ -550,7 +550,7 @@ if ! [[ "$MEM_MAX" =~ ^[0-9]+$ ]] || [ "$MEM_MAX" -lt $((1024 * 1024 * 1024)) ];
 fi
 MEM_HIGH=$(( MEM_MAX / 10 * 9 ))
 
-EXP_ID="d1_nb250_gh0${POT_TAG}_ser0"
+EXP_ID="d1_nb250_gh0${POT_TAG}_ser1"
 [ "$Q1" -eq 1 ] && EXP_ID="Q1${EXP_ID}"
 INCL_FMT="$(LC_ALL=C printf '%.1f' "$INCL")"
 if [ "$DRIVER" -eq 1 ]; then
@@ -731,14 +731,14 @@ preflight() {
 
     if [ "$GIT_RESULTS" -eq 1 ]; then
         local n_pool n_prior
-        n_pool=$( (compgen -G "${WORK_DIR}/out_*_d1_nb250_gh0_ser0*.txt" || true; compgen -G "${WORK_DIR}/out_*_Q1d1_nb250_gh0_ser0*.txt" || true; compgen -G "${RESULTS_DIR}/out_*_d1_nb250_gh0_ser0*.txt" || true; compgen -G "${RESULTS_DIR}/out_*_Q1d1_nb250_gh0_ser0*.txt" || true) | xargs -r -n1 basename | sort -u | grep -c . || true )
+        n_pool=$( (compgen -G "${WORK_DIR}/out_*_d1_nb250_gh0_ser1*.txt" || true; compgen -G "${WORK_DIR}/out_*_Q1d1_nb250_gh0_ser1*.txt" || true; compgen -G "${RESULTS_DIR}/out_*_d1_nb250_gh0_ser1*.txt" || true; compgen -G "${RESULTS_DIR}/out_*_Q1d1_nb250_gh0_ser1*.txt" || true) | xargs -r -n1 basename | sort -u | grep -c . || true )
         n_prior=$( (compgen -G "${WORK_DIR}/4UpsBoTorch_PCA_Sersic*.txt" || true; compgen -G "${RESULTS_DIR}/4UpsBoTorch_PCA_Sersic*.txt" || true) | xargs -r -n1 basename | sort -u | grep -c . || true )
-        log "  ✓ git results: ${RESULTS_DIR}; доступно out_*_[Q1]d1_nb250_gh0_ser0*: ${n_pool}, 4UpsBoTorch_PCA_Sersic*: ${n_prior}"
+        log "  ✓ git results: ${RESULTS_DIR}; доступно out_*_[Q1]d1_nb250_gh0_ser1*: ${n_pool}, 4UpsBoTorch_PCA_Sersic*: ${n_prior}"
     elif [ "$OFFLINE" -eq 1 ]; then
         local n_pool n_prior
-        n_pool=$( (compgen -G "${WORK_DIR}/out_*_d1_nb250_gh0_ser0*.txt" || true; compgen -G "${WORK_DIR}/out_*_Q1d1_nb250_gh0_ser0*.txt" || true) | grep -c . || true )
+        n_pool=$( (compgen -G "${WORK_DIR}/out_*_d1_nb250_gh0_ser1*.txt" || true; compgen -G "${WORK_DIR}/out_*_Q1d1_nb250_gh0_ser1*.txt" || true) | grep -c . || true )
         n_prior=$(compgen -G "${WORK_DIR}/4UpsBoTorch_PCA_Sersic*.txt" | grep -c . || true)
-        log "  offline: rclone не используется; локально out_*_d1_nb250_gh0_ser0*: ${n_pool}," \
+        log "  offline: rclone не используется; локально out_*_d1_nb250_gh0_ser1*: ${n_pool}," \
             "4UpsBoTorch_PCA_Sersic*: ${n_prior} (без них — холодный старт LHS)"
     elif rclone lsf "${RCLONE_REMOTE}:${REMOTE_DIR}/" --max-depth 1 --timeout 30s --contimeout 10s \
             --retries 1 --low-level-retries 1 > /dev/null 2>>"$LOGFILE"; then

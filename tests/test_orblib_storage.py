@@ -446,7 +446,7 @@ source "$0" "$@"
             if not no_shutdown:
                 assert events.index('checkpoint_' + suffix) < events.index('shutdown')
             assert (tmp_path / f'orblib/pending_{suffix}.npz').exists()
-            assert (tmp_path / f'checkpoint_testhost_Q1d1_nb250_gh0_ser0_{suffix}.pkl').exists()
+            assert (tmp_path / f'checkpoint_testhost_Q1d1_nb250_gh0_ser1_{suffix}.pkl').exists()
 
 
 WATCHDOG_PREFIX = r'''
@@ -530,7 +530,7 @@ def test_launcher_watchdog_stops_workers_and_uploads_before_shutdown(tmp_path, t
     assert emergency < events.index('shutdown')
     log = next(tmp_path.glob('launch_orblib_*.log')).read_text()
     assert 'СРАБОТАЛ ВАТЧДОГ' in log
-    assert list(tmp_path.glob('monitor_Q1d1_nb250_gh0_ser0_i90.0_*.log'))
+    assert list(tmp_path.glob('monitor_Q1d1_nb250_gh0_ser1_i90.0_*.log'))
 
 
 def test_launcher_reports_a_failed_shutdown_instead_of_hiding_it(tmp_path):
@@ -720,6 +720,24 @@ def test_trajsize_is_outside_the_compatibility_key(store):
     data, _, _ = written_library()
     conflicting = dict(expected, gridv_md5=storage.digest(b'other grid'))
     assert not storage.compatible_metadata(storage.metadata_bytes(data), conflicting)
+
+
+def test_sersic_re_is_recorded_and_legacy_16p4_libraries_are_refused(store):
+    """R_e = 20.1′ (ser_id=1, DECISIONS 2026-11-22): legacy files have ser_id=0 and no field."""
+    expected = dict(Q=1.0, gh=0.0, rh=7.0, rho0=10.0, incl=90.0, numOrbits=40, intTime=100.0,
+                    degree=2, ghorder=6, n_bin=250, double=1, ser_id=1, sersic_re_arcmin=20.1)
+    data, _, _ = written_library(dict(ser_id=1, sersic_re_arcmin=20.1))
+    meta = storage.metadata_bytes(data)
+    assert meta['sersic_re_arcmin'] == 20.1 and storage.compatible_metadata(meta, expected)
+    legacy, _, _ = written_library()                              # ser_id=0, no sersic_re_arcmin
+    assert 'sersic_re_arcmin' not in storage.metadata_bytes(legacy)
+    assert not storage.compatible_metadata(storage.metadata_bytes(legacy), expected)
+    renamed, _, _ = written_library(dict(ser_id=1))               # ser_id alone is not enough
+    assert not storage.compatible_metadata(storage.metadata_bytes(renamed), expected)
+    source = CALC_SCRIPT.read_text()
+    assert "_expected['sersic_re_arcmin'] = SERSIC_RE_ARCMIN" in source
+    assert "_meta_exp['sersic_re_arcmin'] = globals().get('SERSIC_RE_ARCMIN')" in source
+    assert "**({'sersic_re_arcmin': SERSIC_RE_ARCMIN}" in source
 
 
 def test_save_slot_caps_concurrent_writers_and_observes_stop(store, monkeypatch):
