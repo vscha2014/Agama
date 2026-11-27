@@ -20,8 +20,12 @@ log10 rho0, alpha). The PCA of the five is cut to four components; the dropped o
 pinned at the best point of every refit, so GP/TuRBO work in a 4D plane through it.
 Q, gh, rh or rho0 may be fixed (NAME=v:v, e.g. a Q profile at free alpha, DECISIONS 2026-11-21);
 alpha stays free, and with at most four free parameters the PCA keeps all of them.
-No prior states (they are alpha=2 four-parameter evaluations); history localpca_alpha_*;
-orbit-library names and metadata carry alpha.
+Q-profile prior states (alpha=2 four-parameter evaluations) are not imported; history localpca_alpha_*;
+orbit-library names and metadata carry alpha. Warm start (DECISIONS 2026-11-27): --prior-states of
+earlier free-alpha local-PCA states (same evaluation context and scheme, stored bounds inside the
+current ones) enter the GP and the PCA without recomputation; if the harness changed since, only with
+--prior-control DIR, a finished one-evaluation control run of the current code that reproduced one of
+those prior evaluations bit for bit.
 
 New data scheme (--data-sym/--model-sym/--n-apertures/--rings/--r-max/--velocity-errors,
 --int-time, --save-all-libraries, --weight-temp; DECISIONS 2026-11-19, diagnostic): the flags go
@@ -269,6 +273,128 @@ def read_prior_states(paths, box, bounds, incl):
     return priors, skipped, outside, context, sources
 
 
+def _alpha_record_params(record):
+    params = record.get('params') or {}
+    return {k: float(params[k]) for k in NAMES + (ALPHA,)} if all(k in params for k in NAMES + (ALPHA,)) else None
+
+
+def read_alpha_prior_states(paths, box, bounds, incl, subsample_seed, scheme):
+    """Warm start of a free-alpha search: seed-42 evaluations of earlier free-alpha local-PCA
+    states inside the box. Their stored bounds must lie inside the current bounds (the harness
+    clips to bounds_original, so a point inside the old bounds was evaluated unchanged); seed,
+    pot, incl, subsample seed and scheme must be equal and all runs share one evaluation context."""
+    priors, skipped, outside, context, sources = [], [], 0, None, []
+    for path in paths:
+        file = os.path.join(path, STATE_NAME) if os.path.isdir(path) else path
+        try:
+            with open(file, 'rb') as stream:
+                raw = stream.read()
+            state = json.loads(raw)
+        except (OSError, ValueError) as error:
+            raise ConfigError(f'{file}: unreadable free-alpha prior state ({error}); '
+                              'Q-profile (alpha=2) states are not imported')
+        cfg = state.get('config') or {}
+        name = os.path.basename(os.path.dirname(os.path.abspath(file)))
+        problems = []
+        if not cfg.get('fit_alpha'):
+            problems.append('not a free-alpha state (alpha=2 evaluations are not imported)')
+        if cfg.get('opt_seed') != DEFAULTS['opt_seed']:
+            problems.append(f"opt_seed={cfg.get('opt_seed')}")
+        if cfg.get('pot') != 'l24':
+            problems.append(f"pot={cfg.get('pot')}")
+        if not isinstance(cfg.get('incl'), (int, float)) or abs(cfg['incl'] - incl) > 1e-6:
+            problems.append(f"incl={cfg.get('incl')}")
+        if cfg.get('subsample_seed') != subsample_seed:
+            problems.append(f"subsample_seed={cfg.get('subsample_seed')}")
+        if (cfg.get('scheme') or {}) != (scheme or {}):
+            problems.append('scheme differs')
+        stored = cfg.get('bounds') or {}
+        if set(stored) != set(bounds) or any(not (bounds[k][0] <= stored[k][0] <= stored[k][1] <= bounds[k][1])
+                                             for k in bounds):
+            problems.append('stored bounds not inside bounds_original')
+        contexts = {json.dumps({k: r.get(k) for k in CONTEXT_KEYS}, sort_keys=True) for r in state.get('runs') or []}
+        ctx = json.loads(next(iter(contexts))) if len(contexts) == 1 else None
+        if ctx is None or any(v is None for v in ctx.values()):
+            problems.append('runs without one complete evaluation context')
+        if problems:
+            raise ConfigError(f'{file}: incompatible prior state: ' + '; '.join(problems))
+        if context is None:
+            context = ctx
+        elif ctx != context:
+            raise ConfigError(f'{file}: evaluation context differs from the other prior states')
+        sources.append(dict(name=name, file=os.path.abspath(file), sha256=hashlib.sha256(raw).hexdigest()))
+        for record in state.get('evaluations', []):
+            where = f"{name}:{record.get('id')}"
+            if record.get('kind') == 'prior' or record.get('source') != ALPHA_PREFIX:
+                continue
+            params = _alpha_record_params(record)
+            if params is None:
+                skipped.append(f'{where} (no alpha)')
+                continue
+            if not in_box(params, box, tol=0):
+                outside += 1
+                continue
+            status, penalty = record.get('status'), record.get('penalty')
+            if status not in ('ok', 'rejected') or not isinstance(penalty, (int, float)):
+                skipped.append(f'{where} ({status})')
+                continue
+            if any(same_params(p['params'], params) for p in priors):
+                skipped.append(f'{where} (duplicate)')
+                continue
+            priors.append(dict(params=params, penalty=float(penalty), upsilon=record.get('upsilon'), status=status,
+                               source=where))
+    return priors, skipped, outside, context, sources
+
+
+def read_prior_control(path, sources, priors, context):
+    """--prior-control DIR: a finished control run (initial point 0 reproduced a prior evaluation:
+    P exactly, Upsilon, identical ICs) whose report names one of the prior states and an ok record of
+    it with the same parameters and penalty, in the prior evaluation context. Its harness sha is the
+    one the priors may be combined with; the driver sha must be this file's."""
+    file = os.path.join(path, STATE_NAME) if os.path.isdir(path) else path
+    try:
+        with open(file, 'rb') as stream:
+            raw = stream.read()
+        state = json.loads(raw)
+    except (OSError, ValueError) as error:
+        raise ConfigError(f'{file}: unreadable prior control state ({error})')
+    cfg, control = state.get('config') or {}, state.get('control') or {}
+    problems = []
+    if state.get('status') != 'done' or control.get('status') != 'ok' or control.get('ic_identical') is not True:
+        problems.append(f"status {state.get('status')!r}, control {control.get('status')!r}, "
+                        f"ICs {control.get('ic_identical')!r} (need done, ok, True)")
+    report_file = (cfg.get('control') or {}).get('file')
+    try:
+        with open(report_file) as stream:
+            report = json.load(stream)
+    except (OSError, TypeError, ValueError) as error:
+        raise ConfigError(f'{file}: unreadable control report {report_file!r} ({error})')
+    source = os.path.abspath(str(report.get('source')))
+    prior_files = {s['file']: s['name'] for s in sources}
+    record = next((r for r in state.get('evaluations', []) if r.get('id') == control.get('record_id')), None)
+    target = f"{prior_files.get(source)}:{report.get('record_id')}"
+    prior = next((p for p in priors if p['source'] == target), None)
+    if source not in prior_files:
+        problems.append(f'control source {source} is not one of the prior states')
+    elif prior is None or prior['status'] != 'ok':
+        problems.append(f'prior record {target} is not an ok prior in the box')
+    elif record is None or not same_params(_alpha_record_params(record) or {}, prior['params']) \
+            or record.get('penalty') != prior['penalty']:
+        problems.append(f'control evaluation does not reproduce prior {target} (params/penalty)')
+    runs = state.get('runs') or []
+    shas = {(r.get('harness_sha256'), r.get('driver_sha256')) for r in runs}
+    driver = rqp.sha256_file(__file__)
+    if len(shas) != 1 or next(iter(shas))[1] != driver:
+        problems.append('control runs not made by this driver (one harness/driver sha)')
+    if any({k: r.get(k) for k in CONTEXT_KEYS if k != 'harness_sha256'}
+           != {k: (context or {}).get(k) for k in CONTEXT_KEYS if k != 'harness_sha256'} for r in runs):
+        problems.append('control evaluation context differs from the priors')
+    if problems:
+        raise ConfigError(f'{file}: prior control refused: ' + '; '.join(problems))
+    return dict(file=os.path.abspath(file), sha256=hashlib.sha256(raw).hexdigest(), prior=target,
+                penalty=prior['penalty'], harness_sha256=next(iter(shas))[0], driver_sha256=driver)
+
+
 def read_initial_points(path, box, bounds, priors):
     if path is None:
         return [], None
@@ -404,9 +530,9 @@ def read_control(args, scheme, initial):
 
 def build_config(args, bounds):
     options = alpha_options(args)
-    if options and args.prior_states:
-        raise ConfigError('--fit-alpha: prior states hold four-parameter alpha=2 evaluations; '
-                          'they are not imported (use --prior-states none)')
+    prior_control_path = getattr(args, 'prior_control', None)
+    if prior_control_path and not (options and args.prior_states):
+        raise ConfigError('--prior-control needs --fit-alpha and --prior-states')
     bounds = search_bounds(bounds, bool(options))
     box = parse_box(args.box, bounds)
     budget = DEFAULTS['budget'] if args.budget is None else args.budget
@@ -414,11 +540,17 @@ def build_config(args, bounds):
         raise ConfigError('--budget must be >= 1')
     if not 0 <= args.n_sobol <= budget:
         raise ConfigError('--n-sobol must be between 0 and --budget')
-    priors, skipped, outside, context, sources = read_prior_states(args.prior_states or [], box, bounds, args.incl)
+    scheme = scheme_options(args)
+    if options:
+        priors, skipped, outside, context, sources = read_alpha_prior_states(
+            args.prior_states or [], box, bounds, args.incl, args.subsample_seed, scheme)
+    else:
+        priors, skipped, outside, context, sources = read_prior_states(args.prior_states or [], box, bounds, args.incl)
+    if prior_control_path:
+        options['prior_control'] = read_prior_control(prior_control_path, sources, priors, context)
     initial, initial_source = read_initial_points(args.initial_points, box, bounds, priors)
     if len(initial) + args.n_sobol > budget:
         raise ConfigError('initial points + --n-sobol must not exceed --budget')
-    scheme = scheme_options(args)
     control = read_control(args, scheme, initial)
     if scheme:
         options['scheme'] = scheme
@@ -441,6 +573,8 @@ def check_prior_context(config, live):
     if not context:
         return
     differ = sorted(k for k in CONTEXT_KEYS if k in live and live[k] != context.get(k))
+    if differ == ['harness_sha256'] and (config.get('prior_control') or {}).get('harness_sha256') == live[differ[0]]:
+        return          # the harness changed, but the control run of this harness reproduced a prior
     if differ:
         raise ConfigError('prior states were computed in another evaluation context: ' + ', '.join(
             f'{k} {context.get(k)} != {live[k]}' for k in differ))
@@ -1102,7 +1236,7 @@ def format_dry_run(config):
         lines.append(f"  free alpha in [{ALPHA_BOUNDS[0]:g}, {ALPHA_BOUNDS[1]:g}] (Hayashi et al. 2020, 2023): "
                      + (f"{dropped} dropped component pinned at the best point of every refit"
                         if dropped else 'full PCA of the free parameters (no dropped component)')
-                     + f"; alpha=2 priors not imported; history {ALPHA_PREFIX}_*")
+                     + f"; priors only from free-alpha states; history {ALPHA_PREFIX}_*")
     scheme = config.get('scheme')
     if scheme:
         lines.append(f"  scheme: harness {' '.join(scheme['harness_args']) or '(legacy flags)'}; intTime "
@@ -1129,6 +1263,10 @@ def format_dry_run(config):
                          f"rho0={p['rho0']:.6g} ({best['source']})")
         lines.append(f"  prior context: harness {config['prior_context']['harness_sha256'][:12]}, "
                      f"evaluation_context {config['prior_context']['evaluation_context'][:12]}")
+        pc = config.get('prior_control')
+        if pc:
+            lines.append(f"  prior control: {pc['file']} reproduced {pc['prior']} (P={pc['penalty']!r}) with "
+                         f"harness {pc['harness_sha256'][:12]}")
     else:
         lines.append('  priors in the box: 0')
     initial = config.get('initial_points', [])
@@ -1158,10 +1296,14 @@ def parse_args(argv=None):
     parser.add_argument('--initial-points', default=None,
                         help='File of Q gh rh rho0 rows to evaluate before Sobol (counts towards --budget)')
     parser.add_argument('--prior-states', nargs='*', default=[],
-                        help='Q-profile state directories (or profile_state.json) whose seed-42 points enter the GP')
+                        help='Q-profile state directories (or profile_state.json) whose seed-42 points enter the GP; '
+                             'with --fit-alpha: free-alpha local-PCA state directories (warm start)')
+    parser.add_argument('--prior-control', default=None,
+                        help='With --fit-alpha --prior-states: finished control run of the current code that '
+                             'reproduced one of the prior evaluations (needed if the harness changed)')
     parser.add_argument('--fit-alpha', action='store_true',
                         help=f'Free halo alpha in [{ALPHA_BOUNDS[0]:g}, {ALPHA_BOUNDS[1]:g}]: --box needs alpha=lo:hi, '
-                             'initial points five columns Q gh rh rho0 alpha; no prior states')
+                             'initial points five columns Q gh rh rho0 alpha; prior states only free-alpha ones')
     parser.add_argument('--pca-components', type=int, default=None,
                         help=f'PCA components with --fit-alpha (only {ALPHA_COMPONENTS}: five parameters -> four)')
     parser.add_argument('--state-dir', default=None)

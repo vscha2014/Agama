@@ -1,6 +1,6 @@
 # Project status
 
-Rewritten every task; ≤60 lines. 2026-11-19 (fornax-dwarf): new-scheme local search code (§3q) ready; compact launch pending.
+2026-11-27 (fornax-dwarf): corrected-radius searches, fixed-Q profiles and the intermediate free-Q search finished; compact best still lowest. The compact best is interior; the near-spherical best lies on the density floor near the low-Q box edge. No separate near-spherical minimum established. Production unchanged.
 
 ## Where the science stands
 
@@ -18,7 +18,7 @@ Rewritten every task; ≤60 lines. 2026-11-19 (fornax-dwarf): new-scheme local s
 
 ## Code state
 
-- Production and CONTRACT unchanged; library/seed/git-results protocols remain as in §3d, §3g–§3h.
+- Production unchanged; CONTRACT: experimental rho0 floor 3 only (Q41, 11-27); library/seed/git-results protocols remain as in §3d, §3g–§3h. Local `'t'` libraries (`py/orblib/`, `orblib_tycho/`) deleted 11-26 (DECISIONS); `'a'` kept.
 - Q profile (§3i), local PCA (§3j: 4D TuRBO, starts, fixed parameters), free alpha (§3k: alpha ∈ [0.5, 3],
   PCA 5→4), rh profiles (§3l, Q31: beta=3/4/7/10, 7 radii): seed-42 CRN, isolated histories, resumable.
 - Inclination fan (§3m, Q33/Q34): `run_incl_fan.py`, shared integration, exact per-member constraints; `--diagnose` only.
@@ -43,9 +43,10 @@ Rewritten every task; ≤60 lines. 2026-11-19 (fornax-dwarf): new-scheme local s
    candidate), **alpha free** (DECISIONS 11-18) — handoff `results/doc/HANDOFF_local_search_newscheme_20261118.md`.
    Step 0 done 11-19 (`results/logs/icnoise/…_20261118_232854/NOTES.md`): seed-42 control bitwise (explicit
    alpha=2 ≡ implicit), IC scatter of P small vs the family gap, Upsilon IC scatter negligible; the PCA
-   weight_temp must grow with the new penalty scale. Search code done 11-19 (§3q, DECISIONS 11-19). **Next (user):**
-   compact search, `results/logs/localsearch/launch_localsearch_compact_A25q_T200.sh` in tmux (header: DRY_RUN,
-   resume, stop); then the near-spherical search, then mock calibration of Δ/σ on the saved libraries.
+   weight_temp must grow with the new penalty scale. Search code 11-19 (§3q). Compact (`…/localsearch/…_20261119_134257`):
+   converged, interior, weak cusp + soft alpha, flat rho0–Υ valley. Near-spherical (`…_20261121_002159`): Q≈1 no minimum, box corner. Fixed-Q series: `results/logs/localsearch/QPROFILE_20261121_173906_NOTES.md`.
+   **All of this used Sersic 16.4′ (r_s passed as AGAMA's R_e).** Since 11-22 the harness uses R_e = 20.1′ (`ser_id=1`,
+   old libraries/histories refused; CONTRACT, Q40 for production). Fixed-Q profile at this radius done 11-25 (control exact): every slice above the compact best; Q=0.5 slice lowest but still improving. Follow-up done 11-26: narrow compact valley, constrained dip at intermediate Q (rho0 floor, gh cap), still above compact. 11-27: intermediate free-Q search — dip interior in Q and gh (the gh cap did not bind) but on the rho0 = 10 floor, still above compact (Q41); Q=0.30 slice converged, Q=0.32 still improving (`results/logs/localsearch/INTERMQ_Q032_PLAN_20261126.md`). 11-27: experimental rho0 floor 3 (Q41 b) + free-alpha warm start in the driver; warm series (intermediate/compact/Q032, each after a bitwise control) prepared, not started (`results/logs/localsearch/WARM_RHO3_PLAN_20261127.md`).
 3. fornax-dwarf (`~gala`, `agamaBoTorch`): `TZ=Europe/Moscow`; taskset ≤8 cores / scope ≤44 GiB.
    Stop via `systemctl … kill --signal=TERM`: Ctrl-C inside `agama.orbit` exits 130 (state intact).
    No `.venv-ai` here: run the mocked tests with `~/miniforge3/envs/agamaBoTorch/bin/python -m pytest`.
@@ -55,5 +56,5 @@ Rewritten every task; ≤60 lines. 2026-11-19 (fornax-dwarf): new-scheme local s
 
 Q15 (Upsilon Brent → production), Q16 (J weighting), Q17–Q19 (shards, `ic`/`inttime`, naming),
 Q20 (`pipefail`), Q23 (OpenMP wrap), Q32 (radial J/outer tracers), Q33 (orbit basis across incl),
-Q34 (incl-dependent data), Q35 (bootstrap of doubled copy), Q36 (intTime), Q37 (model 'a'), Q38 (Target gamma), Q39 (err_v in model LOSVD) — see `questions_for_pi.md`. Decided (`DECISIONS.md`): Q21, Q22, Q28–Q31, TR bound, PCA std floor,
+Q34 (incl-dependent data), Q35 (bootstrap of doubled copy), Q36 (intTime), Q37 (model 'a'), Q38 (Target gamma), Q39 (err_v in model LOSVD), Q40 (production Sersic 16.4′→20.1′) — see `questions_for_pi.md`. Decided (`DECISIONS.md`): Q21, Q22, Q28–Q31, Q41, TR bound, PCA std floor,
 git sync, Q profile, local PCA, gray seeds, free alpha, stage-A rh refinement, incl fan scope.

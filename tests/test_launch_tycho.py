@@ -971,7 +971,8 @@ def test_rh_profile_resume_uses_stored_budget_and_offline_bundle_keeps_cells(tmp
         spec = importlib.util.spec_from_file_location('rh_launch_fixture', ROOT / 'py/run_rh_profile.py')
         driver = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(driver)
-        config = driver.build_config(driver.parse_args(['--cell-budget', '32']), driver.rsm.script_bounds())
+        config = driver.build_config(driver.parse_args(['--cell-budget', '32']),
+                                     driver.rsm.script_bounds(str(work / SCRIPT)))
         directory = work / 'rhprofile' / name
         directory.mkdir(parents=True)
         (directory / 'rh_profile_state.json').write_text(json.dumps(dict(config=config, context={})))

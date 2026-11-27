@@ -974,3 +974,97 @@ PCA weight temperature 0.3 (scaled to the measured IC noise), `improve_rel`/`cut
 library of every evaluation is saved (by the harness, folded) for the later mock calibration of Δ and σ.
 Driver options: harness doc §3q. Code and tests committed separately; launch left to the user (private
 tmux launcher in `results/logs/localsearch/`). The near-spherical search follows separately.
+
+2026-11-20 — User (new-scheme local search, near-spherical family): same protocol as the compact search
+(free alpha 0.5–3, PCA 5→4, Ba-A25-q / psf0 / mixture / intTime 200 / CRN seed 42, 8 threads, weight
+temperature 0.3, every library saved by the harness) in the extended box Q 0.85–1.15, gh 0–0.3, rh 8–30,
+rho0 10–80 (rh = 30 and gh = 0 are the frozen `bounds_original` edges); budget 90 = 2 initial + 16 Sobol +
+72 TuRBO. Initial point 0 is the near-spherical point of the seed-42 pair control (bitwise control);
+initial point 1 is the best alpha = 2 near-spherical point of the old-scheme search, giving a new-scheme
+alpha = 2 reference for the production J code. Private tmux launcher in `results/logs/localsearch/`;
+launch left to the user.
+
+2026-11-21 — User (new-scheme Q profile at free alpha, after the near-spherical search ended in the low-Q
+corner of its box): fixed Q = 0.4, 0.5, 0.6, 0.7, 0.8 through the box (`Q=v:v`), gh, rh, rho0, alpha free,
+same protocol as the two local searches, about 30 evaluations per Q. `run_local_pca.py --fit-alpha` now
+accepts fixed Q/gh/rh/rho0 (alpha must stay free); with four free parameters the PCA keeps all four.
+Design choices of the launcher (private, `results/logs/localsearch/`): a one-evaluation control that must
+reproduce the near-spherical best bitwise (no seed-42 reference exists at the new Q values); box gh 0–0.5,
+rh 2–20, rho0 10–120, alpha 0.5–3 (covers both bests); 3 initial points per Q (compact-best shape,
+log-linear interpolation, near-spherical-best shape) + 8 Sobol + 19 TuRBO; Q order coarse to fine.
+Launch left to the user.
+
+2026-11-22 — User: test the stellar half-light radius on the best existing library only,
+outside the ongoing search, with two dedicated cores and a 4 GiB hard limit. Refit the
+density and aperture-light constraints on the same matrices; no change to the frozen
+radius or its production use. A rebuild in a different potential is a separate decision.
+
+2026-11-22 (follow-up) — User authorized one new library at the same halo point, with
+the corrected stellar radius in the potential, initial conditions and light targets.
+Keep it outside all search stores and fit the saved library with the same protocol.
+Same two-core, 4 GiB budget; neither production nor the active search adopts this radius.
+
+2026-11-22 — User/PI (Sersic radius): AGAMA's Sersic `scaleRadius` is the projected half-mass
+radius, so the code value is R_e = 20.1′, not the paper's Sersic scale radius r_s = 16.4′
+(R_e = r_s·b_m^m ≈ 20.0′ for m = 0.80, inside the ±0.2′ error of r_s). CONTRACT updated with
+this approval; production files stay frozen (diff in Q40). Experimental harness: `scaleRst =
+sc*20.1/60`, hard-coded, no switch; the nominal Sersic id becomes `ser_id=1` (default),
+`ser_id=0` (16.4′) is refused at start, `>1` stays reserved for perturbations. `ser_id` is in
+`EXP_ID`/`HISTORY_ID`, pool globs, library names, required `.npz` metadata and the evaluation
+context, so 20.1′ histories and libraries never mix with the 16.4′ ones; libraries also record
+`sersic_re_arcmin = 20.1`, which reuse/archived checks, `run_q_profile.save_library` and
+`run_mock_calibration` require. Shell launchers' EXP_ID moved to `_ser1`. Every earlier result
+(local searches, Q profile, icnoise, mockcal, production) is a 16.4′ result. Next: compact
+free-alpha local search with 20.1′ in the previous box, budget 90 (2 initial: previous best and
+the alpha=2 finalist; 16 Sobol; 72 TuRBO), no bitwise control (no 20.1′ reference exists).
+
+2026-11-23 — User/PI: before repeating the Q profile, prepare a free-Q near-spherical search
+at the corrected Sersic radius, using the compact search protocol. Keep Q 0.85–1.15, rh 8–30,
+rho0 10–80 and alpha 0.5–3; widen only the local gh box to 0–0.5, not `bounds_original`.
+Budget 60 = 2 starts + 16 Sobol + 42 TuRBO. Use the coordinates of the classical and previous
+edge points, not their scores or libraries. No numerical control at the old radius. Keep the
+new history and every folded library in separate `nearsph` / `re201` paths. Launch is manual.
+
+2026-11-24 — User: prepare the launch of a fixed-Q profile at the corrected Sersic radius,
+as planned: first a one-evaluation replay of the corrected near-spherical best at its exact
+Q (must reproduce penalty, Upsilon and ICs, else stop), then Q = 0.5, 0.8, 0.4, 0.6 with
+30 evaluations each (3 starts from the two corrected bests and their interpolation, 8 Sobol,
+19 TuRBO); gh 0–0.5, rh 2–20, rho0 10–120, alpha 0.5–3 free; same protocol as the
+corrected local searches; every library saved in its own store. Q = 0.7 deferred. Private
+launcher with a series STOP marker and verified resume; launch left to the user.
+
+2026-11-25 — User (follow-up of the corrected-radius fixed-Q profile): extend the Q = 0.5, 0.6,
+0.4 slices in place from 30 to 50 evaluations (resume of the same TuRBO states, nothing
+re-evaluated), and run a new series with slices Q = 0.35 and 0.30 (replay control + 30 each:
+4 starts = the three of the first series + the shape of Q050 record 29 of the first series,
+8 Sobol, 18 TuRBO). Same protocol and box. The private launcher gained `EXTEND` (only with
+`RESUME=1`; budgets only grow, recorded per series) and `SLICES` (fresh series only); the first
+series' inputs still regenerate byte for byte. Launch left to the user.
+
+2026-11-26 — User: free disk space by deleting the local orbit libraries of the legacy `'t'`
+model (no `dsym_code`; d1_nb250, ser0 = 16.4′, intTime 100): every `.npz` in `py/orblib/` and
+`py/orblib_tycho/` (each file checked before deletion) and the four symlinks to them in
+`py/orblib_ghcheck/reuse_gh{1,3}_*`. No manifest kept. All `'a'` libraries (`dsym_code` 321,
+`py/orblib_ghcheck/`), including the ser0 ones, are kept. History rows and reports untouched.
+Consequence: `ghid_check.py` reuse (gh_id 1/3) on those points and IC comparisons against these
+libraries (`ic_library` in rebuild / `run_datasym_compare`) need a fresh integration.
+
+2026-11-26 — User (after the corrected-radius profile follow-up): prepare (1) a free-Q search
+between the two families, box Q 0.40–0.65, local gh cap raised to 0.8 (rh 2–20, rho0 10–120,
+alpha 0.5–3; `bounds_original` and rho0 ≥ 10 unchanged), 60 = 3 starts (exact bests of the
+Q050/Q060/Q040 slices) + 16 Sobol + 41 TuRBO, start 0 a bitwise replay control of Q050 id 38;
+then (2) extend the Q = 0.30 slice to 50 and run a new series with a Q = 0.32 slice (existing
+4-start rule, gh cap 0.5 kept for comparability). New private launcher for (1); the profile
+launcher/helper unchanged. Launch left to the user.
+
+2026-11-27 — User/PI (answer to Q41, option b): lower the rho0 floor to 3.0 in the experimental harness
+only (`bounds_original` in both places of `Fornax_P21_PCA_w3Sersic_orblib_exp.py`); production
+`_yaVM.py` keeps 10. The evaluation context does not contain the halo bounds and the objective clips
+to them, so evaluations inside the old bounds stay valid; each reuse is checked by a bitwise replay.
+Continue from the histories (warm start, no re-evaluation): `run_local_pca.py` imports free-alpha
+local-PCA states as priors (stored bounds inside the current ones, same context/scheme); with a changed
+harness only after a one-evaluation control run of the current code reproduced one of those records
+(`--prior-control`). Runs prepared: intermediate (Q 0.40–0.65, gh 0–0.8, rh 2–30, rho0 3–120; 60
+priors, 2 probes at rho0 6/4 + 38 TuRBO), compact (Q 0.18–0.36, gh 0–0.5, rh 1–30, rho0 3–120;
+110 priors, 40 TuRBO), Q = 0.32 slice (gh 0–0.5, rh 2–30, rho0 3–120; 30 priors, 20 TuRBO), each after
+its control replay. Old private launchers pin the previous harness and now refuse to run. Launch by the user.

@@ -1156,3 +1156,154 @@ def test_scheme_dry_run_and_required_arguments(tmp_path):
     assert lp.parse_args(run_argv + ['--save-all-libraries']).shared_orblib is None
     with pytest.raises(SystemExit):
         lp.parse_args(run_argv)
+
+
+# --------------------------------------------------------------------------
+# Free-alpha warm start (--prior-states of free-alpha states, --prior-control; DECISIONS 2026-11-27)
+# --------------------------------------------------------------------------
+OLD_ALPHA_BOUNDS = dict(lp.search_bounds(BOUNDS, True), rho0=[10.0, 120.0])
+WARM_ARGS = ('--dry-run', '--fit-alpha', '--box', ALPHA_BOX_SPEC, *SCHEME_ARGS, '--n-sobol', '0', '--budget', '5')
+
+
+def warm_scheme():
+    return lp.scheme_options(lp.parse_args(list(WARM_ARGS)))
+
+
+def arecord(i, params, penalty, status='ok', kind='bo', source='localpca_alpha'):
+    return dict(id=i, params=dict(params), penalty=penalty, status=status, kind=kind, source=source, upsilon=0.7)
+
+
+def alpha_state(path, records, config=None, runs=None):
+    cfg = dict(opt_seed=42, pot='l24', incl=90.0, fit_alpha=True, subsample_seed=lp.DEFAULTS['subsample_seed'],
+               scheme=warm_scheme(), bounds=OLD_ALPHA_BOUNDS)
+    cfg.update(config or {})
+    path.mkdir(parents=True, exist_ok=True)
+    (path / 'search_state.json').write_text(json.dumps(dict(
+        config=cfg, runs=[dict(CONTEXT)] if runs is None else runs, evaluations=records)))
+    return path
+
+
+GOOD = dict(Q=0.96, gh=0.0, rh=27.0, rho0=26.0, alpha=1.2)
+
+
+def warm_records():
+    return [arecord(0, GOOD, 1.45, kind='initial'),
+            arecord(1, dict(GOOD, Q=0.5), 3.0),                       # outside the box
+            arecord(2, dict(GOOD, rho0=30.0), 1.6, kind='sobol'),
+            arecord(3, dict(GOOD, rh=20.0), None, status='failed'),
+            arecord(4, dict(GOOD, rh=15.0), 3e7, status='rejected'),
+            arecord(5, dict(GOOD, rh=12.0), 1.9, kind='prior'),       # an earlier import: not re-imported
+            arecord(6, dict(Q=0.96, gh=0.0, rh=27.0, rho0=26.0), 1.5)]  # no alpha
+
+
+def control_state(path, prior_dir, record=0, penalty=1.45, params=GOOD, status='done', control='ok', ic=True,
+                  driver=None, runs=None):
+    report = path / 'control_report.json'
+    path.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps(dict(source=str(prior_dir / 'search_state.json'), record_id=record)))
+    sha = lp.rqp.sha256_file(lp.__file__) if driver is None else driver
+    (path / 'search_state.json').write_text(json.dumps(dict(
+        status=status, config=dict(control=dict(file=str(report))),
+        control=dict(status=control, record_id=0, ic_identical=ic),
+        evaluations=[dict(id=0, params=dict(params), penalty=penalty, status='ok', kind='initial')],
+        runs=[dict(CONTEXT, harness_sha256='sha1', driver_sha256=sha)] if runs is None else runs)))
+    return path
+
+
+def test_free_alpha_prior_states_are_imported_inside_the_box(tmp_path):
+    state = alpha_state(tmp_path / 'old', warm_records())
+    config = lp.build_config(lp.parse_args([*WARM_ARGS, '--prior-states', str(state)]), BOUNDS)
+    assert [p['source'] for p in config['priors']] == ['old:0', 'old:2', 'old:4']
+    assert config['priors'][0]['params'] == GOOD and config['priors'][2]['status'] == 'rejected'
+    assert config['prior_outside'] == 1 and config['prior_context'] == CONTEXT
+    assert config['prior_skipped'] == ['old:3 (failed)', 'old:6 (no alpha)']
+    assert 'prior_control' not in config and config['bounds']['rho0'] == BOUNDS['rho0']
+    text = lp.format_dry_run(config)
+    assert 'priors in the box: 3 (rejected 1)' in text and 'priors only from free-alpha states' in text
+
+
+@pytest.mark.parametrize('config, runs, message', [
+    (dict(fit_alpha=False), None, 'not a free-alpha state'),
+    (dict(opt_seed=7), None, 'opt_seed=7'),
+    (dict(subsample_seed=1), None, 'subsample_seed=1'),
+    (dict(scheme=dict(warm_scheme(), int_time=100.0)), None, 'scheme differs'),
+    (dict(bounds=dict(OLD_ALPHA_BOUNDS, rho0=[1.0, 120.0])), None, 'not inside bounds_original'),
+    (dict(bounds=dict(OLD_ALPHA_BOUNDS, alpha=[0.5, 4.0])), None, 'not inside bounds_original'),
+    (None, [dict(CONTEXT), dict(CONTEXT, harness_sha256='other')], 'evaluation context'),
+])
+def test_incompatible_free_alpha_prior_states_are_refused(tmp_path, config, runs, message):
+    state = alpha_state(tmp_path / 'old', warm_records(), config=config, runs=runs)
+    with pytest.raises(lp.ConfigError, match=message):
+        lp.build_config(lp.parse_args([*WARM_ARGS, '--prior-states', str(state)]), BOUNDS)
+
+
+def test_legacy_prior_states_stay_refused_with_fit_alpha(tmp_path):
+    legacy = write_state(tmp_path / 'q', [qrecord(0, 0.95, dict(gh=0.0, rh=29.26, rho0=26.84), 1.4793)])
+    with pytest.raises(lp.ConfigError, match='not imported'):
+        lp.build_config(lp.parse_args([*WARM_ARGS, '--prior-states', str(legacy)]), BOUNDS)
+    with pytest.raises(lp.ConfigError, match='needs --fit-alpha and --prior-states'):
+        lp.build_config(lp.parse_args([*WARM_ARGS, '--prior-control', str(tmp_path)]), BOUNDS)
+
+
+def test_prior_control_lets_priors_join_a_changed_harness(tmp_path):
+    state = alpha_state(tmp_path / 'old', warm_records())
+    ctl = control_state(tmp_path / 'ctl', state)
+    args = lp.parse_args([*WARM_ARGS, '--prior-states', str(state), '--prior-control', str(ctl)])
+    config = lp.build_config(args, BOUNDS)
+    pc = config['prior_control']
+    assert pc['prior'] == 'old:0' and pc['penalty'] == 1.45 and pc['harness_sha256'] == 'sha1'
+    lp.check_prior_context(config, dict(CONTEXT, harness_sha256='sha1'))
+    with pytest.raises(lp.ConfigError, match='harness_sha256'):
+        lp.check_prior_context(config, dict(CONTEXT, harness_sha256='sha2'))
+    with pytest.raises(lp.ConfigError, match='evaluation_context'):
+        lp.check_prior_context(config, dict(CONTEXT, harness_sha256='sha1', evaluation_context='ctx9'))
+    plain = lp.build_config(lp.parse_args([*WARM_ARGS, '--prior-states', str(state)]), BOUNDS)
+    with pytest.raises(lp.ConfigError, match='harness_sha256'):
+        lp.check_prior_context(plain, dict(CONTEXT, harness_sha256='sha1'))
+    assert 'prior control: ' in lp.format_dry_run(config)
+
+
+@pytest.mark.parametrize('change, message', [
+    (dict(status='running'), 'need done'),
+    (dict(control='failed'), 'need done'),
+    (dict(ic=None), 'need done'),
+    (dict(record=2, penalty=1.6), 'does not reproduce'),        # names another prior than it evaluated
+    (dict(record=1), 'not an ok prior'),                         # outside the box
+    (dict(record=4), 'not an ok prior'),                         # rejected
+    (dict(penalty=1.4500000001), 'does not reproduce'),
+    (dict(params=dict(GOOD, alpha=1.3)), 'does not reproduce'),
+    (dict(driver='other'), 'not made by this driver'),
+    (dict(runs=[dict(CONTEXT, harness_sha256='sha1', driver_sha256=lp.rqp.sha256_file(lp.__file__),
+                     evaluation_context='ctx9')]), 'context differs'),
+])
+def test_prior_control_is_refused_unless_it_reproduced_a_prior(tmp_path, change, message):
+    state = alpha_state(tmp_path / 'old', warm_records())
+    ctl = control_state(tmp_path / 'ctl', state, **change)
+    args = lp.parse_args([*WARM_ARGS, '--prior-states', str(state), '--prior-control', str(ctl)])
+    with pytest.raises(lp.ConfigError, match=message):
+        lp.build_config(args, BOUNDS)
+
+
+def test_prior_control_of_another_state_is_refused(tmp_path):
+    state = alpha_state(tmp_path / 'old', warm_records())
+    other = alpha_state(tmp_path / 'other', warm_records())
+    ctl = control_state(tmp_path / 'ctl', other)
+    args = lp.parse_args([*WARM_ARGS, '--prior-states', str(state), '--prior-control', str(ctl)])
+    with pytest.raises(lp.ConfigError, match='not one of the prior states'):
+        lp.build_config(args, BOUNDS)
+
+
+def test_warm_search_counts_only_new_evaluations_and_builds_the_pca_on_the_priors(tmp_path):
+    records = [arecord(r['id'], r['params'], r['penalty']) for r in _alpha_records()]
+    state = alpha_state(tmp_path / 'old', records)
+    config = lp.build_config(lp.parse_args([*WARM_ARGS, '--prior-states', str(state)]), BOUNDS)
+    n = len(config['priors'])
+    assert n >= 20
+    recorder = AlphaRecorder()
+    run = search(tmp_path, config=dict(config, budget=3), evaluator=recorder)
+    run.open(resume=False)
+    run.run()
+    kinds = [r['kind'] for r in run.state['evaluations']]
+    assert kinds == ['prior'] * n + ['bo'] * 3 and len(run.new_records()) == 3 and run.state['status'] == 'done'
+    assert all(lp.in_box(c['params'], ALPHA_BOX, tol=0) for c in recorder.calls)
+    assert run.state['bases'] and run.state['bases'][0]['n_good'] >= 10      # the PCA is built on the priors

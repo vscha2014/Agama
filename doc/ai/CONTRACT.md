@@ -16,7 +16,10 @@ in `DECISIONS.md`.
   Superseded wrong values: `posang = 46.8`, `q_ap = 0.7` (their results live in
   the `*_PA46.8_*` archive).
 - Stellar component: Sersic `m = 0.80 ± 0.006`, `massSt = 14.0` (frozen),
-  scale radius `16.4′ ± 0.2′`, deprojection
+  Sersic scale radius `r_s = 16.4′ ± 0.2′` (Wang et al. 2019). AGAMA's Sersic
+  `scaleRadius` is the projected half-mass (effective) radius, so the code value
+  is **`R_e = 20.1′`** (PI, DECISIONS 2026-11-22; experimental harness `ser_id=1`
+  since then). Production scripts still pass 16.4′ (fix pending, Q40). Deprojection
   `axRZst = sqrt(q_ap² − cos² incl) / sin incl` ⇒ admissible `cos incl < q_ap`
   (`incl ≳ 46.5°`).
 - Halo Spheroid: `alphah = 2.0`, `betah = 3`, `outercutoffradius = 55.0`,
@@ -48,7 +51,7 @@ keep them in sync):
 | `Q` (`axRZ`) | 0.05 – 2.5 | fixed to 1 in `--Q1` mode |
 | `gh` (`gammah`) | 0.0 – 1.6 | negative values are not admissible |
 | `rh` (`rhalo`) | 0.5 – 30.0 kpc | widened 2026-09 from 3.5 to 7, 2026-10-06 to 30 (Q28, DECISIONS) |
-| `rho0` | 10 – 120 | widened 2026-09 from 34 |
+| `rho0` | 10 – 120 | widened 2026-09 from 34; **experimental harness only: 3 – 120** (2026-11-27, Q41; production unchanged) |
 | `Upsilon` | 0.1 – 1.6 | |
 
 ## J-factor

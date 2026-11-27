@@ -8,14 +8,22 @@ must not be touched (see `../CONTRACT.md`, `production.md`).
 
 ## 1. Experiment identity
 
-- `EXP_ID = d{0|1}_nb{N}_gh{G}[_l{L}n{R}]_ser{S}`; fixed-Q writes `Q1d1_nb250_gh0_ser0`
-  (and `--l24` free-Q writes `d1_nb250_gh0_l24n184_ser0`).
+- `EXP_ID = d{0|1}_nb{N}_gh{G}[_l{L}n{R}]_ser{S}`; fixed-Q writes `Q1d1_nb250_gh0_ser1`
+  (and `--l24` free-Q writes `d1_nb250_gh0_l24n184_ser1`). Names with `_ser0` below are
+  historical (16.4′ Sersic, see the next item).
+- Sersic (DECISIONS 2026-11-22): AGAMA's Sersic `scaleRadius` is the projected half-mass
+  radius, so `scaleRst = sc*20.1/60` (R_e = 20.1′; the paper's r_s = 16.4′ was passed before).
+  The nominal Sersic id is `ser_id=1` (default); `--ser-id 0` (16.4′) is refused, `>1` raises
+  `NotImplementedError` (reserved for perturbations). Through `ser_id` the 20.1′ histories,
+  pools, library names (`…_ser1_…`), metadata and evaluation context are disjoint from the 16.4′
+  ones; libraries also carry `sersic_re_arcmin = 20.1`, required on reuse, by `Store.archived`,
+  `run_q_profile.save_library` and `run_mock_calibration`. All results before 2026-11-22
+  (production, local searches, Q profile, icnoise, mockcal) are 16.4′ results.
   `EXP_ID` is embedded in `hostname_proc`, so every derived file is isolated per
   experiment. Penalties from different `d`/`nb` or different `free-Q` multipole grids are never pooled.
 - `out_{tag}.txt` — history (one line per model, read by parallel workers);
   `log_{tag}.txt` — human-readable log, read by nobody.
-- Variations: `--no-double`, `--n-bin`, `--gh-id`, `--ser-id` (>0 raises
-  `NotImplementedError` on purpose), `--save-orblib`, `--reuse-orblib`,
+- Variations: `--no-double`, `--n-bin`, `--gh-id`, `--ser-id` (only 1; see above), `--save-orblib`, `--reuse-orblib`,
   `--stream-orblib`, `--Q1`, `--l24` (`--pot-lmax=24 --pot-ngrid=184`),
   `--offline` (no rclone at all, §3g).
 - Refined multipole (`--l24`): builds only `pot_orbit` (`lmax=24, gridSizeR=184`)
@@ -779,11 +787,20 @@ Tests: `test_local_pca.py` (`*alpha*`), `test_single_model.py` (`*alpha*`), `tes
   outer slope (our `betah`). AGAMA needs alpha > 0. Our profile also has the fixed outer cutoff.
 - `bash launch_tycho.sh --local-pca --fit-alpha [--pca-components=4]
   --box=Q=a:b,gh=a:b,rh=a:b,rho0=a:b,alpha=a:b [--initial-points=FILE] …`. The box needs all five
-  items, all free, alpha inside `ALPHA_FIT_BOUNDS = (0.5, 3.0)` (harness global, equal to
+  items, alpha free (DECISIONS 2026-11-21: Q, gh, rh, rho0 may be fixed with `NAME=v:v`, e.g. a Q
+  profile at free alpha; with at most four free parameters the PCA keeps all of them, no dropped
+  component, no plane caveat in the report), alpha inside `ALPHA_FIT_BOUNDS = (0.5, 3.0)` (harness global, equal to
   `run_local_pca.ALPHA_BOUNDS`; checked at start). `bounds_original` stays four-parameter.
   `--pca-components` accepts only 4. Initial points: five columns `Q gh rh rho0 alpha`.
-- No prior states: Q-profile/localpca evaluations are four-parameter alpha=2 results of another
-  harness SHA; the launcher passes none by default and the driver refuses `--prior-states`.
+- Prior states: Q-profile and four-parameter localpca evaluations (alpha=2) are not imported. Warm
+  start (DECISIONS 2026-11-27): `--prior-states` of earlier **free-alpha** local-PCA states —
+  seed 42, pot l24, incl, subsample seed and scheme equal, stored bounds inside the current ones
+  (the objective clips to `bounds_original`, so a point inside the old bounds was evaluated unchanged),
+  one evaluation context; `ok`/`rejected` records inside the box enter GP and PCA without
+  recomputation and do not count towards `--budget`. A changed harness sha is accepted only with
+  `--prior-control DIR`: a finished one-evaluation control run of the current harness+driver
+  (initial point 0 reproduced a prior record: P exactly, Upsilon 1e-12, identical ICs) whose report
+  names that prior state and record (`read_prior_control`, recorded as `config.prior_control`).
   Old states cannot be resumed as alpha searches (config keys `fit_alpha`, `pca_components`,
   `min_alpha_loading`, `min_variance_frac` differ) and vice versa.
 - Evaluation: params carry `alpha`; `run_single_model.run_protocol` passes it as the objective's
@@ -1147,7 +1164,9 @@ states resume): `--data-sym/--model-sym/--target-gamma/--n-apertures/--rings/--r
 
 ## 4. Editing rules
 
-- `bounds_original` is defined **twice** in the script — change both or neither.
+- `bounds_original` is defined **twice** in the script — change both or neither. Since 2026-11-27
+  the experimental rho0 floor is 3 (production 10; Q41); states made with the floor 10 cannot be
+  resumed (stored `bounds` differ), only imported as free-alpha priors.
 - Keep diffs surgical; no refactoring of neighbouring code.
 - Document new behaviour **here**, not in `AGENTS.md`.
 

@@ -373,3 +373,29 @@ Experimental decision: use the per-aperture membership-weighted mixture in the f
 model, and generate each mock with one noise draw from its intrinsic LOSVD (DECISIONS).
 Open for production: adopt after paired refits and mock bias checks, or retain the frozen
 convention? The size of any Upsilon/J shift has not yet been established.
+
+## Q40. Production passes the Sersic scale radius r_s as AGAMA's effective radius  [affects: production / all production penalties, Upsilon, mass, J]
+
+Found 2026-11-22 (user). AGAMA's Sersic `scaleRadius` is the projected half-mass radius R_e
+(`src/potential_spheroid.h`, `SersicParam::scaleRadius`). Wang et al. 2019 give the Sersic
+*scale* radius r_s = 16.4′ (m = 0.80); R_e = r_s·b_m^m ≈ 20.0′, the adopted value is
+**20.1′** (CONTRACT, DECISIONS 2026-11-22). The experimental harness uses 20.1′ since
+2026-11-22 (`ser_id=1`, old 16.4′ libraries/histories refused). Production still uses 16.4′:
+the stellar profile is ~20 % too compact, which changes the stellar potential, the density
+constraints, the orbit ICs and therefore every production penalty, Upsilon and enclosed mass.
+Proposed diff (not applied):
+
+```diff
+--- py/Fornax_P21_symm_PCA_w3Sersic_yaVM.py
+-scaleRst  =  sc*16.4/60
++scaleRst  =  sc*20.1/60      # AGAMA scaleRadius = R_e (DECISIONS 2026-11-22)
+--- py/J_factor_Sersic_Fornax_P21_symm.py   (stellar density of the mass profiles)
+-    scaleRst = numpy.pi * D_kpc / 180 * 16.4 / 60
++    scaleRst = numpy.pi * D_kpc / 180 * 20.1 / 60
+```
+
+The same literal sits in the non-frozen legacy copies (`Fornax_P21_symm_PCA_w3Sersic.py`,
+`*_yaVM_timed.py`) and in `mass_histogram_all_incl.py`. J itself (ρ_halo² only) does not
+depend on it directly, but every model selected for J does. Recommendation: apply together
+with the other pending production definitions (Q37–Q39) and treat all production results
+as 16.4′ results. Blocks: production re-runs and any production J/mass statement.
