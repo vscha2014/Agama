@@ -34,12 +34,18 @@ free-alpha search). --control-report report_pair.json: the result at the points'
 reproduce its penalty exactly (Upsilon within the history-row precision) on identical ICs,
 otherwise the scan stops (status control_failed). --summarize-seeds REPORT... (standard library)
 merges scans into report_icnoise.{json,txt}: penalty/Upsilon scatter per point and the paired
-compact - nearsph difference over common seeds.
+difference of every two points over common seeds (compact - nearsph; otherwise later - earlier name).
+--points-localpca NAME=STATE_DIR:ID (repeatable, instead of --points-report/--control-report): the
+point is record ID of a run_local_pca.py search_state.json (incl. its free alpha); the state must have
+the run's incl, potential, subsample seed, intTime, velocity errors and harness options of the single
+variant, the module must have the state's exp_id/GEOM_HASH/evaluation context, and at the record's IC
+seed the scan must reproduce its penalty/Upsilon on the ICs of its saved library (DECISIONS 2026-11-28).
 """
 import argparse
 import datetime
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -240,6 +246,7 @@ def run(args, config):
     report = dict(status='started', host=os.environ.get('HOSTNAME_SUFFIX', socket.gethostname()),
                   incl=args.incl, started=datetime.datetime.now().isoformat(timespec='seconds'), args=vars(args),
                   variants={n: variant_summary(m) for n, m in mods.items()}, points={})
+    check_localpca_context(config, mods)
     histories = {n: os.path.join(args.state_dir, f'dscmp_{m.hostname_proc}.txt') for n, m in mods.items()}
     report['history'] = histories
     write_report(report, args.state_dir)
@@ -466,25 +473,33 @@ def summarize_seeds(paths):
         points.setdefault(family, dict(params=params[family], control_seed=control, runs={}))
         points[family]['runs'][f'{name} T{t:g}'] = item
     pairs = {}
-    if {'compact', 'nearsph'} <= set(params):
-        for (family, name, t), cell in sorted(values.items()):
-            other = values.get(('nearsph', name, t))
-            if family != 'compact' or other is None:
-                continue
-            controls = {own_seed['compact'], own_seed['nearsph']}
-            common = sorted(s for s in set(cell) & set(other) if s not in controls)
-            d = [cell[s][0] - other[s][0] for s in common]
-            pair = dict(seeds=common, compact_minus_nearsph=describe(d))
-            if len(common) > 2:
-                try:
-                    pair['penalty_correlation'] = statistics.correlation([cell[s][0] for s in common],
-                                                                         [other[s][0] for s in common])
-                except statistics.StatisticsError:
-                    pair['penalty_correlation'] = None
-            shared = [s for s in controls if s in cell and s in other]
-            if len(controls) == 1 and shared:
-                pair['control_difference'] = cell[shared[0]][0] - other[shared[0]][0]
-            pairs[f'{name} T{t:g}'] = pair
+    families = sorted(params)
+    for i, first in enumerate(families):
+        for second in families[i + 1:]:
+            # compact - nearsph keeps its historical key and orientation; otherwise later - earlier name
+            legacy = {first, second} == {'compact', 'nearsph'}
+            a, b = ('compact', 'nearsph') if legacy else (second, first)
+            for (family, name, t), cell in sorted(values.items()):
+                other = values.get((b, name, t))
+                if family != a or other is None:
+                    continue
+                controls = {own_seed[a], own_seed[b]}
+                common = sorted(s for s in set(cell) & set(other) if s not in controls)
+                d = [cell[s][0] - other[s][0] for s in common]
+                pair = dict(seeds=common, minuend=a, subtrahend=b)
+                pair[f'{a}_minus_{b}'] = describe(d)
+                if common:
+                    pair[f'{a}_minus_{b}']['fraction_gt_zero'] = sum(x > 0 for x in d) / len(d)
+                if len(common) > 2:
+                    try:
+                        pair['penalty_correlation'] = statistics.correlation([cell[s][0] for s in common],
+                                                                             [other[s][0] for s in common])
+                    except statistics.StatisticsError:
+                        pair['penalty_correlation'] = None
+                shared = [s for s in controls if s in cell and s in other]
+                if len(controls) == 1 and shared:
+                    pair['control_difference'] = cell[shared[0]][0] - other[shared[0]][0]
+                pairs[f'{name} T{t:g}' if legacy else f'{name} T{t:g} {a}-{b}'] = pair
     completeness = dict(requested=len(requested), obtained=len(obtained), missing=[list(m) for m in missing],
                         failed=failed, duplicates=duplicates,
                         complete=not missing and all(f['status'] == 'ok' for f in files))
@@ -514,7 +529,10 @@ def format_seed_summary(summary):
                 lines.append(f"    {key} control s{c['seed']}: P={c['penalty']:.6f} Ups={c['upsilon']:.6f}"
                              + (f" z={c['z']:+.2f}" if 'z' in c else ''))
     for key, pair in summary['pairs'].items():
-        lines.append(f"  compact - nearsph {key}: {fmt(pair['compact_minus_nearsph'])}"
+        a, b = pair.get('minuend', 'compact'), pair.get('subtrahend', 'nearsph')
+        diff = pair[f'{a}_minus_{b}']
+        lines.append(f"  {a} - {b} {key.split(' ')[0]} {key.split(' ')[1]}: {fmt(diff)}"
+                     + (f" frac>0={diff['fraction_gt_zero']:.2f}" if 'fraction_gt_zero' in diff else '')
                      + (f" corr={pair['penalty_correlation']:.3f}" if pair.get('penalty_correlation') is not None else '')
                      + (f" control={pair['control_difference']:.4f}" if 'control_difference' in pair else ''))
     c = summary['completeness']
@@ -565,6 +583,9 @@ def parse_args(argv):
     parser.add_argument('--points-report', default=None, metavar='JSON',
                         help='freeze the points (parameters, IC seed) of an earlier report_dscmp.json instead of '
                              'selecting them from the search tables; its first saved library is the IC reference')
+    parser.add_argument('--points-localpca', action='append', default=None, metavar='NAME=STATE_DIR:ID',
+                        help='IC-seed scan point: record ID of a run_local_pca.py state (with its free alpha); '
+                             'its penalty/Upsilon/library are the control at its IC seed (repeatable)')
     parser.add_argument('--family', choices=('nearsph', 'compact', 'both'), default='both')
     parser.add_argument('--int-times', type=gc.parse_int_times, default=[100.0], metavar='T1,T2,...')
     parser.add_argument('--variants', type=parse_variants, default=list(DEFAULT_VARIANTS), metavar='V1,V2,...')
@@ -593,12 +614,26 @@ def parse_args(argv):
             args.ic_seeds = rsm.parse_seed_list(args.ic_seeds)
         except ValueError as error:
             parser.error(f'--ic-seeds: {error}')
-        if not args.points_report:
-            parser.error('--ic-seeds needs --points-report (frozen points)')
+        if not args.points_report and not args.points_localpca:
+            parser.error('--ic-seeds needs --points-report or --points-localpca (frozen points)')
         if args.save_orblib:
             parser.error('--ic-seeds: libraries are not saved (the library key does not depend on the IC seed)')
     if args.control_report and not args.ic_seeds:
         parser.error('--control-report needs --ic-seeds')
+    if args.points_localpca:
+        if args.points_report or args.control_report or args.explicit_alpha or not args.ic_seeds:
+            parser.error('--points-localpca needs --ic-seeds and excludes --points-report, --control-report, '
+                         '--explicit-alpha (the state record is the point and its control)')
+        specs = []
+        for spec in args.points_localpca:
+            name, _, rest = spec.partition('=')
+            state_dir, _, rid = rest.rpartition(':')
+            if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', name) or not state_dir or not rid.isdigit():
+                parser.error(f'--points-localpca {spec!r}: expected NAME=STATE_DIR:ID')
+            if name in [s[0] for s in specs]:
+                parser.error(f'--points-localpca: name {name!r} repeated')
+            specs.append((name, state_dir, int(rid)))
+        args.points_localpca = specs
     args.summary_dir = args.state_dir
     args.mode, args.gh_id, args.suffix = 'dscmp', None, 'dscmp'
     args.points_incl = args.incl if args.points_incl is None else args.points_incl
@@ -633,7 +668,109 @@ def points_from_report(path, incl, family):
     return points
 
 
+def harness_options(argv):
+    """Harness option -> value of a CLI list; flags without value (--save-orblib) are dropped, the
+    velocity-error mode is compared separately, Target gamma 'zero' is the --data-sym default."""
+    argv, options = [a for a in argv if a != '--save-orblib'], {}
+    if len(argv) % 2 or any(not a.startswith('--') for a in argv[::2]):
+        raise gc.ConfigError(f'unexpected harness options {argv}')
+    options = dict(zip(argv[::2], argv[1::2]))
+    options.pop('--velocity-errors', None)
+    if '--data-sym' in options:
+        options.setdefault('--target-gamma', 'zero')
+    return options
+
+
+def points_from_localpca(args):
+    """Points and their seed-K control from run_local_pca.py states (read-only, standard library)."""
+    if args.velocity_errors is None:
+        raise gc.ConfigError('--points-localpca: --velocity-errors must be given explicitly')
+    if len(args.variants) != 1 or len(args.int_times) != 1:
+        raise gc.ConfigError('--points-localpca: exactly one variant and one intTime')
+    variant, int_time = args.variants[0], float(args.int_times[0])
+    want = harness_options(list(variant_config(variant)[1]))
+    points, expected, seeds, sources = {}, {}, set(), []
+    for name, state_dir, rid in args.points_localpca:
+        path = os.path.join(state_dir, 'search_state.json')
+        where = f'{path}:{rid}'
+        try:
+            with open(path) as stream:
+                state = json.load(stream)
+        except (OSError, ValueError) as error:
+            raise gc.ConfigError(f'{name}: cannot read {path}: {error}')
+        cfg, problems = state.get('config') or {}, []
+        scheme = cfg.get('scheme') or {}
+        if float(cfg.get('incl', 'nan')) != float(args.incl) or float(args.points_incl) != float(args.incl):
+            problems.append(f"incl {cfg.get('incl')!r} != {args.incl!r}")
+        if cfg.get('pot') != 'l24':
+            problems.append(f"potential {cfg.get('pot')!r} != 'l24'")
+        if cfg.get('subsample_seed') != args.subsample_seed:
+            problems.append(f"subsample seed {cfg.get('subsample_seed')!r} != {args.subsample_seed}")
+        if scheme.get('velocity_errors') != args.velocity_errors:
+            problems.append(f"velocity errors {scheme.get('velocity_errors')!r} != {args.velocity_errors!r}")
+        if scheme.get('int_time') is None or float(scheme['int_time']) != int_time:
+            problems.append(f"intTime {scheme.get('int_time')!r} != {int_time:g}")
+        try:
+            options = harness_options(list(scheme.get('harness_args') or []))
+        except gc.ConfigError as error:
+            options = None
+            problems.append(str(error))
+        if options is not None and options != want:
+            problems.append(f'harness options {options} != variant {variant} {want}')
+        contexts = {tuple(r.get(k) for k in ('exp_id', 'geom_hash', 'evaluation_context'))
+                    for r in state.get('runs') or []}
+        if len(contexts) != 1 or None in next(iter(contexts), (None,)):
+            problems.append(f'need one recorded exp_id/geom_hash/evaluation context, got {len(contexts)}')
+        records = [e for e in state.get('evaluations') or [] if e.get('id') == rid]
+        record = records[0] if len(records) == 1 else {}
+        if len(records) != 1:
+            problems.append(f'{len(records)} records with id {rid}')
+        elif record.get('status') != 'ok':
+            problems.append(f"record status {record.get('status')!r}")
+        params = record.get('params') or {}
+        library = record.get('library') or {}
+        library_path = os.path.join(library['dir'], library['name']) if library.get('dir') and library.get('name') else None
+        if record and (any(not isinstance(params.get(k), (int, float)) for k in rsm.PARAM_KEYS)
+                       or not isinstance(record.get('seed'), int)
+                       or not all(isinstance(record.get(k), float) for k in ('penalty', 'upsilon'))):
+            problems.append('record lacks parameters, IC seed, penalty or Upsilon')
+        if record and (library_path is None or not os.path.exists(library_path)):
+            problems.append(f'saved library missing ({library_path})')
+        if record.get('seed') is not None and record['seed'] not in args.ic_seeds:
+            problems.append(f"its IC seed {record['seed']} not in --ic-seeds")
+        if problems:
+            raise gc.ConfigError(f'{name} ({where}): ' + '; '.join(problems))
+        exp_id, geom_hash, context = next(iter(contexts))
+        points[name] = dict({k: float(params[k]) for k in rsm.PARAM_KEYS},
+                            alpha=float(params['alpha']) if params.get('alpha') is not None else None, beta=None,
+                            family=name, penalty=record['penalty'], seed=record['seed'], source=where,
+                            library_path=library_path,
+                            context=dict(exp_id=exp_id, geom_hash=geom_hash, evaluation_context=context))
+        expected[name] = dict(penalty=record['penalty'], upsilon=record['upsilon'])
+        seeds.add(record['seed'])
+        sources.append(where)
+    if len(seeds) != 1:
+        raise gc.ConfigError(f'--points-localpca: records come from different IC seeds {sorted(seeds)}')
+    control = dict(path=', '.join(sources), variant=variant, int_time=int_time, ic_seed=seeds.pop(),
+                   mode=args.velocity_errors, points=expected)
+    return dict(rows=0, points=points, control=control)
+
+
+def check_localpca_context(config, mods):
+    """A --points-localpca point is valid only for a module with the state's identity."""
+    for family, point in config['points'].items():
+        context = point.get('context')
+        if not context:
+            continue
+        for name, mod in mods.items():
+            live = dict(exp_id=mod.EXP_ID, geom_hash=mod.GEOM_HASH, evaluation_context=mod.EVALUATION_CONTEXT)
+            if live != context:
+                raise ConfigError(f'{family}: variant {name} {live} differs from the state context {context}')
+
+
 def plan(args):
+    if args.points_localpca:
+        return points_from_localpca(args)
     if args.points_report:
         config = dict(rows=0, points=points_from_report(args.points_report, args.points_incl, args.family))
         if args.explicit_alpha:

@@ -173,12 +173,14 @@ class OrbitGuard:
         return self._agama.orbit(*args, **kwargs)
 
 
-def load_harness(args, gh_id, reuse, extra=(), name=None, save=False):
+def load_harness(args, gh_id, reuse, extra=(), name=None, save=False, path=None):
     """Import the harness once more with --gh-id and optional extra CLI (e.g. --data-sym bi
-    --model-sym a); `name` keeps several imports apart in sys.modules; `save` adds --save-orblib."""
+    --model-sym a); `name` keeps several imports apart in sys.modules; `save` adds --save-orblib;
+    `path` selects another harness file (default: the experimental harness)."""
     import importlib.util
+    path = path or rsm.EXP_SCRIPT
     argv = sys.argv[:]
-    sys.argv = [rsm.EXP_SCRIPT, '--incl', repr(float(args.incl)), '--suffix', args.suffix,
+    sys.argv = [path, '--incl', repr(float(args.incl)), '--suffix', args.suffix,
                 '--orblib-dir', args.orblib_dir, '--no-resume', '--l24', '--gh-id', str(gh_id)]
     if reuse:
         sys.argv.append('--reuse-orblib')
@@ -195,7 +197,7 @@ def load_harness(args, gh_id, reuse, extra=(), name=None, save=False):
         interop, torch.set_num_interop_threads = torch.set_num_interop_threads, lambda n: None
     try:
         name = name or f'orblib_exp_gh{gh_id}'
-        spec = importlib.util.spec_from_file_location(name, rsm.EXP_SCRIPT)
+        spec = importlib.util.spec_from_file_location(name, path)
         mod = importlib.util.module_from_spec(spec)
         sys.modules[name] = mod
         spec.loader.exec_module(mod)

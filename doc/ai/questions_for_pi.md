@@ -399,3 +399,14 @@ The same literal sits in the non-frozen legacy copies (`Fornax_P21_symm_PCA_w3Se
 depend on it directly, but every model selected for J does. Recommendation: apply together
 with the other pending production definitions (Q37–Q39) and treat all production results
 as 16.4′ results. Blocks: production re-runs and any production J/mass statement.
+
+## Q42. Ser1 catalogue budget (diagnostic only)
+
+The point fan and the subsequent full-library scan should pair the same star-level
+measurement draws across comparisons. More expensive refits improve sampling of
+rank changes and *post-fit* residual covariance; they are not required to estimate
+measurement covariance of the observed moments. Recommendation: start the point
+test with 20 fitted catalogues plus the measured control; use a larger, observation-only
+ensemble and test covariance convergence across independent blocks. Price 20 vs a
+smaller common prefix for the scan using the pilot throughput. Only the launch size
+is open, not driver development; see the private ser1 regularization handoff.

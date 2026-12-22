@@ -1518,7 +1518,7 @@ bounds_original = {
     'Q': (0.05, 2.5),
     'gh': (0.0, 1.6),
     'rh': (0.5, 30.0),
-    'rho0': (3.0, 120.0),    # experimental floor (DECISIONS 2026-11-27, Q41); production keeps 10
+    'rho0': (1.0, 120.0),    # experimental floor (DECISIONS 2026-11-27 Q41: 3; 2026-11-29: 1); production keeps 10
     'Upsilon': (0.1, 1.6)
 }
 
@@ -3914,7 +3914,7 @@ def run_pca_optimization(
         'Q':   (0.05, 2.5),
         'gh':  (0.0,  1.6),
         'rh':  (0.5,  30.0),
-        'rho0':(3.0, 120.0),     # experimental floor (DECISIONS 2026-11-27, Q41); production keeps 10
+        'rho0':(1.0, 120.0),     # experimental floor (DECISIONS 2026-11-27 Q41: 3; 2026-11-29: 1); production keeps 10
     }
 
     # --- Каталог резерваций (общий для процессов одной VM) ---

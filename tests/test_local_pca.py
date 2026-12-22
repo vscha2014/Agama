@@ -1227,7 +1227,7 @@ def test_free_alpha_prior_states_are_imported_inside_the_box(tmp_path):
     (dict(opt_seed=7), None, 'opt_seed=7'),
     (dict(subsample_seed=1), None, 'subsample_seed=1'),
     (dict(scheme=dict(warm_scheme(), int_time=100.0)), None, 'scheme differs'),
-    (dict(bounds=dict(OLD_ALPHA_BOUNDS, rho0=[1.0, 120.0])), None, 'not inside bounds_original'),
+    (dict(bounds=dict(OLD_ALPHA_BOUNDS, rho0=[0.5, 120.0])), None, 'not inside bounds_original'),
     (dict(bounds=dict(OLD_ALPHA_BOUNDS, alpha=[0.5, 4.0])), None, 'not inside bounds_original'),
     (None, [dict(CONTEXT), dict(CONTEXT, harness_sha256='other')], 'evaluation context'),
 ])

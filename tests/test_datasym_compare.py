@@ -313,3 +313,178 @@ def test_seed_summary_merges_reports(tmp_path, monkeypatch):
     Path(paths[1]).write_text(json.dumps(report))
     c = dc.summarize_seeds(paths[1:])['completeness']
     assert not c['complete'] and ['compact', 'Ba-A25-q', 200.0, 3] in c['missing'] and c['requested'] == 8
+
+
+# --------------------------------------------------------------------------
+# --points-localpca: points and seed-42 control from run_local_pca.py states
+# --------------------------------------------------------------------------
+LP_PARAMS = dict(compact=dict(Q=0.27, gh=0.22, rh=3.85, rho0=43.4, alpha=1.23),
+                 intermq=dict(Q=0.54, gh=0.48, rh=9.85, rho0=10.0, alpha=1.155))
+LP_CONTEXT = dict(exp_id='d0_nbA25_gh0_dsbiv1_msa_rq_psf0_vemix1_l24n184_ser1', geom_hash='2fa1b430',
+                  evaluation_context='ctx')
+LP_HARNESS = ['--data-sym', 'bi', '--model-sym', 'a', '--target-gamma', 'zero', '--n-apertures', '25',
+              '--rings', 'quantile', '--velocity-errors', 'mixture', '--save-orblib']
+
+
+def write_state(tmp_path, family, rid=7, shift=0.0, **changes):
+    import json
+    state_dir = tmp_path / f'state_{family}'
+    state_dir.mkdir(exist_ok=True)
+    lib = state_dir / 'lib.npz'
+    lib.write_bytes(b'')
+    penalty, upsilon = fake_penalty(LP_PARAMS[family], 42)
+    record = dict(id=rid, status='ok', seed=42, params=LP_PARAMS[family], penalty=penalty + shift, upsilon=upsilon,
+                  library=dict(dir=str(state_dir), name='lib.npz'))
+    record.update(changes.pop('record', {}))
+    scheme = dict(int_time=200.0, velocity_errors='mixture', harness_args=list(LP_HARNESS))
+    scheme.update(changes.pop('scheme', {}))
+    config = dict(incl=90.0, pot='l24', subsample_seed=20261001, scheme=scheme)
+    config.update(changes.pop('config', {}))
+    runs = changes.pop('runs', [dict(LP_CONTEXT)])
+    state = dict(config=config, runs=runs, evaluations=[dict(id=rid - 1, status='ok'), record])
+    (state_dir / 'search_state.json').write_text(json.dumps(state))
+    return state_dir
+
+
+def lp_args(tmp_path, specs, seeds='42,1,2', extra=()):
+    argv = ['--variants', 'Ba-A25-q', '--int-times', '200', '--velocity-errors', 'mixture', '--ic-seeds', seeds,
+            '--state-dir', str(tmp_path / 'scan'), '--orblib-dir', str(tmp_path / 'orblib'), *extra]
+    for spec in specs:
+        argv += ['--points-localpca', spec]
+    return dc.parse_args(argv)
+
+
+def lp_specs(tmp_path, **states):
+    return [f'{f}={states.get(f) or write_state(tmp_path, f)}:7' for f in ('compact', 'intermq')]
+
+
+def test_points_localpca_parsing(tmp_path):
+    args = lp_args(tmp_path, ['compact=/a/b:c:122', 'intermq=/x:32'])
+    assert args.points_localpca == [('compact', '/a/b:c', 122), ('intermq', '/x', 32)]
+    base = ['--ic-seeds', '42,1']
+    for bad in (['--points-localpca', 'c=/x:1'],                                   # no --ic-seeds
+                [*base, '--points-localpca', 'c=/x'], [*base, '--points-localpca', '1c=/x:1'],
+                [*base, '--points-localpca', 'c=/x:-1'], [*base, '--points-localpca', 'c=:1'],
+                [*base, '--points-localpca', 'c=/x:1', '--points-localpca', 'c=/y:2'],
+                [*base, '--points-localpca', 'c=/x:1', '--points-report', 'r.json'],
+                [*base, '--points-localpca', 'c=/x:1', '--explicit-alpha'],
+                [*base, '--points-localpca', 'c=/x:1', '--control-report', 'p.json']):
+        with pytest.raises(SystemExit):
+            dc.parse_args(bad)
+
+
+def test_points_localpca_plan_takes_point_alpha_and_control(tmp_path):
+    args = lp_args(tmp_path, lp_specs(tmp_path), extra=['--dry-run'])
+    config = dc.plan(args)
+    assert list(config['points']) == ['compact', 'intermq']
+    inter = config['points']['intermq']
+    assert dc.gc.point_params(inter) == LP_PARAMS['intermq'] and inter['seed'] == 42
+    assert inter['library_path'].endswith('state_intermq/lib.npz') and inter['context'] == LP_CONTEXT
+    control = config['control']
+    assert control['ic_seed'] == 42 and control['variant'] == 'Ba-A25-q' and control['int_time'] == 200.0
+    assert control['points']['compact'] == dict(zip(('penalty', 'upsilon'), fake_penalty(LP_PARAMS['compact'], 42)))
+    text = dc.format_plan(args, config)
+    assert 'integrations: 6 ' in text and 'intermq  P=' in text and 'alpha=1.155' in text and 'control: Ba-A25-q' in text
+
+
+@pytest.mark.parametrize('changes, message', [
+    (dict(scheme=dict(velocity_errors='none')), 'velocity errors'),
+    (dict(scheme=dict(int_time=100.0)), 'intTime'),
+    (dict(scheme=dict(harness_args=[*LP_HARNESS[:7], '12', *LP_HARNESS[8:]])), 'harness options'),
+    (dict(scheme=dict(harness_args=LP_HARNESS[:8] + LP_HARNESS[10:])), 'harness options'),
+    (dict(config=dict(incl=70.0)), 'incl'),
+    (dict(config=dict(pot='l4')), 'potential'),
+    (dict(config=dict(subsample_seed=1)), 'subsample seed'),
+    (dict(runs=[dict(LP_CONTEXT), dict(LP_CONTEXT, evaluation_context='other')]), 'one recorded'),
+    (dict(runs=[]), 'one recorded'),
+    (dict(record=dict(status='failed')), 'status'),
+    (dict(record=dict(seed=5)), 'not in --ic-seeds'),
+    (dict(record=dict(library=dict(dir='/nonexistent', name='x.npz'))), 'library missing'),
+    (dict(record=dict(params=dict(Q=0.5))), 'lacks'),
+])
+def test_points_localpca_refuses_a_foreign_state(tmp_path, changes, message):
+    specs = lp_specs(tmp_path, intermq=write_state(tmp_path, 'intermq', **changes))
+    with pytest.raises(dc.gc.ConfigError, match=message):
+        dc.plan(lp_args(tmp_path, specs))
+
+
+def test_points_localpca_needs_one_variant_one_time_one_seed(tmp_path):
+    specs = lp_specs(tmp_path)
+    # --target-gamma zero is the --data-sym default: a state without it is the same scheme
+    no_gamma = write_state(tmp_path, 'intermq', scheme=dict(harness_args=LP_HARNESS[:4] + LP_HARNESS[6:]))
+    assert dc.plan(lp_args(tmp_path, lp_specs(tmp_path, intermq=no_gamma)))['points']['intermq']
+    for extra in (['--variants', 'Ba-A25-q,Ba-A12-q'], ['--int-times', '100,200']):
+        args = lp_args(tmp_path, specs)
+        args.variants, args.int_times = (['Ba-A25-q', 'Ba-A12-q'], args.int_times) if '--variants' in extra \
+            else (args.variants, [100.0, 200.0])
+        with pytest.raises(dc.gc.ConfigError, match='exactly one'):
+            dc.plan(args)
+    with pytest.raises(dc.gc.ConfigError, match='harness options'):
+        dc.plan(lp_args(tmp_path, specs, extra=['--variants', 'Ba-A12-q']))
+    other = write_state(tmp_path, 'intermq', record=dict(seed=1))
+    with pytest.raises(dc.gc.ConfigError, match='different IC seeds'):
+        dc.plan(lp_args(tmp_path, lp_specs(tmp_path, intermq=other)))
+    args = lp_args(tmp_path, specs)
+    args.velocity_errors = None
+    with pytest.raises(dc.gc.ConfigError, match='explicitly'):
+        dc.plan(args)
+
+
+def install_lp_fakes(monkeypatch, context=LP_CONTEXT):
+    calls = install_fakes(monkeypatch)
+    load = dc.load_variants
+
+    def load_with_identity(args):
+        mods = load(args)
+        for mod in mods.values():
+            mod.EXP_ID, mod.GEOM_HASH, mod.EVALUATION_CONTEXT = (context[k] for k in
+                                                                 ('exp_id', 'geom_hash', 'evaluation_context'))
+        return mods
+    monkeypatch.setattr(dc, 'load_variants', load_with_identity)
+    return calls
+
+
+def test_points_localpca_scan_checks_the_control_at_seed_42(tmp_path, monkeypatch):
+    calls = install_lp_fakes(monkeypatch)
+    args = lp_args(tmp_path, lp_specs(tmp_path))
+    assert dc.run(args, dc.plan(args)) == 0
+    assert [(c[1], c[3]) for c in calls['evaluate']] == [(42, 1.23), (42, 1.155), (1, 1.23), (1, 1.155),
+                                                         (2, 1.23), (2, 1.155)]
+    assert calls['compare'] == [42.0, 42.0]
+    report = load_report(args)
+    assert report['status'] == 'ok'
+    assert {f: e['runs']['T200_s42']['control'] for f, e in report['points'].items()} == dict(compact='ok', intermq='ok')
+
+
+def test_points_localpca_scan_stops_on_a_mismatch(tmp_path, monkeypatch):
+    calls = install_lp_fakes(monkeypatch)
+    args = lp_args(tmp_path, lp_specs(tmp_path, intermq=write_state(tmp_path, 'intermq', shift=1e-9)))
+    assert dc.run(args, dc.plan(args)) == 1
+    assert [c[1] for c in calls['evaluate']] == [42, 42]
+    report = load_report(args)
+    assert report['status'] == 'control_failed' and 'intermq s42: penalty' in report['control_error']
+
+
+def test_points_localpca_refuses_a_module_with_another_context(tmp_path, monkeypatch):
+    calls = install_lp_fakes(monkeypatch, context=dict(LP_CONTEXT, evaluation_context='new'))
+    args = lp_args(tmp_path, lp_specs(tmp_path))
+    with pytest.raises(dc.ConfigError, match='state context'):
+        dc.run(args, dc.plan(args))
+    assert calls['evaluate'] == []
+
+
+def test_seed_summary_pairs_any_two_points(tmp_path, monkeypatch):
+    import json
+    install_lp_fakes(monkeypatch)
+    args = lp_args(tmp_path, lp_specs(tmp_path), seeds='42,1,2,3')
+    assert dc.run(args, dc.plan(args)) == 0
+    out = tmp_path / 'summary'
+    assert dc.main(['--summarize-seeds', str(Path(args.state_dir) / 'report_dscmp.json'),
+                    '--state-dir', str(out)]) == 0
+    summary = json.loads((out / 'report_icnoise.json').read_text())
+    assert list(summary['pairs']) == ['Ba-A25-q T200 intermq-compact']
+    pair = summary['pairs']['Ba-A25-q T200 intermq-compact']
+    assert pair['seeds'] == [1, 2, 3] and (pair['minuend'], pair['subtrahend']) == ('intermq', 'compact')
+    assert pair['intermq_minus_compact']['mean'] == pytest.approx(5.0)
+    assert pair['intermq_minus_compact']['fraction_gt_zero'] == 1.0 and pair['control_difference'] == pytest.approx(5.0)
+    assert 'intermq - compact Ba-A25-q T200:' in (out / 'report_icnoise.txt').read_text()

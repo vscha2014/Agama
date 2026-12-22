@@ -1068,3 +1068,338 @@ harness only after a one-evaluation control run of the current code reproduced o
 priors, 2 probes at rho0 6/4 + 38 TuRBO), compact (Q 0.18–0.36, gh 0–0.5, rh 1–30, rho0 3–120;
 110 priors, 40 TuRBO), Q = 0.32 slice (gh 0–0.5, rh 2–30, rho0 3–120; 30 priors, 20 TuRBO), each after
 its control replay. Old private launchers pin the previous harness and now refuse to run. Launch by the user.
+
+2026-11-28 — User: near-spherical branch with the experimental rho0 floor 3, warm-started, box Q 0.70–1.15
+(bridging the gap to the intermediate branch), gh 0–0.5, rh 2–30, rho0 3–120, alpha 0.5–3; priors = the
+corrected near-spherical search and the Q = 0.8 slice (same harness, one context); a bitwise replay of the
+near-spherical best first; 40 new evaluations (2 probes below the old floor + 38 TuRBO). Same harness and
+driver as the 11-27 warm series; the private launcher gained `SET=nearsph`. Launch by the user.
+
+2026-11-28 — User: paired IC seeds (42 control + 1–20, seed-major, nothing saved) of the two R_e = 20.1′
+minima — compact (warm rho0-floor-3 series, compact stage) and intermediate (free-Q intermediate search) —
+with their recorded free alpha; the near-spherical edge point is not included. `run_datasym_compare.py`
+gained `--points-localpca` (the local-search record is the point and its seed-42 control, with
+scheme/context checks) and pairwise differences in `--summarize-seeds` (compact − nearsph output
+unchanged). Rejected: a private helper writing imitation `report_dscmp`/`report_pair` files (no checks of
+the evaluation context). Diagnostic of IC noise at fixed points only, not of family discrimination by the
+data. Launch by the user.
+
+2026-11-29 — User: experimental rho0 floor lowered from 3 to 1 (both `bounds_original` in the experimental
+harness; production keeps 10, CONTRACT marks it experimental-only), for a fixed-gh=1 (NFW-like inner cusp)
+search in the corrected-radius scheme after earlier searches reached the previous floor. Only the
+clipping range changes (the evaluation context does not include the bounds), so points inside the old bounds
+evaluate identically; the harness sha changes, so pinned private launchers of finished runs refuse and
+warm starts from older states need `--prior-control`. Test of the stored-bounds refusal moved to rho0 0.5.
+
+2026-11-30 — User: test the outer velocities as a prediction, not a refit. Replay the two
+selected models using only the historical cut-sample apertures; freeze their orbit weights and
+Upsilon before predicting one disjoint, angle-pooled outer annulus with the same velocity
+folding and measurement-error convention. Assess velocities only (no aperture-mass residual).
+This diagnostic neither changes the production penalty nor adds entries to the search history.
+
+2026-11-30 — User: follow up with a stepped outer polygon sharing the old terminal edges;
+include all additional members, update only affected observations, and retain the inner
+intrinsic projections. For the same two finalists prepare both frozen predictions and joint
+refits, timing archive extension against an independent full rebuild on matched ICs and
+targets. Persist only a parent-bound ring delta, not a full duplicate; do not replace old
+libraries or start the real benchmark while preparing the launcher.
+
+2026-11-30 — Local ring-extension batch plan: refit Upsilon and the common orbit
+weights for each fixed halo immediately after validating its delta. Write the joint
+score to a separately tagged, resumable stepped-geometry history, never to the
+cut-sample search history. A completed projection alone is not a completed fit.
+
+2026-12-04 — User: prepare the ring-only rescoring (joint 26 apertures, Upsilon refit) of the 331
+Sersic 16.4′ (`ser0`) libraries as a diagnostic, not mixed with `ser1`. Option A: the harness that
+built them (commit 10d0c4f, SHA-256 pinned) is extracted from git and imported; the current harness
+keeps refusing `ser_id=0`. Option (a): a paired A/B benchmark of the two seed-42 mock points first
+(reference deltas and joint scores), then the batch. `run_stepped26_benchmark.py` is not edited (its
+SHA is pinned in the finished ser1 artifacts); the ser0 benchmark is a thin module on top of it, and
+`run_ringonly_local.py` gained `--scheme ser0`, an IC gate and `--old-control`. Launch by the user.
+
+2026-12-06 - User: do not add orbits in the superseded 16.4' scheme. Develop the stellar
+velocity measurement-error diagnostic on its fixed inventory: reuse each parent's density
+and inner LOSVD matrices and its matching ring delta. No new halo points or IC integrations.
+The catalogue noise model and number of realizations are proposals, not approved run settings.
+
+2026-12-06 - User: plan a paired star-level pilot with 20 catalogues on selected ser0
+models. The same catalogue is used across competing models; the unperturbed replay is
+separate. Plan only, not a launch or an extension of the orbit inventory.
+
+2026-12-06 - Velocity-error pilot driver `run_velnoise_ser0.py`: reference = first compact role;
+r=0 control must reproduce the ring-only history before any perturbed fit; the inner 25 GH rows of
+each catalogue are rebuilt from its own velocities (not copied). Launch by the user.
+
+2026-12-06 - User: extend the velocity-error test to all 331 ser0 parents on the same 20 catalogues
+(new driver `run_velnoise_ser0_all.py`; the pilot driver stays unchanged). Model-major, r=0 control per
+model, failed perturbed fits recorded and excluded from the summary. Launch by the user.
+
+2026-12-07 - PI: distinguish spherical (`r`) and cylindrical (`\tilde R`) radii in
+manuscript notation; keep the projected elliptical radius (`R`) and halo spheroidal
+radius (`\tilde r`) distinct. Editorial only; no change to the model or stored results.
+
+2026-12-07 - PI selected archived-Upsilon control plus four new regularization
+strengths for a paired ser0 diagnostic on the original catalogue. Refit Upsilon
+and weights only for the new strengths; recover control weights at archived Upsilon.
+Keep signed per-aperture residuals. Prepare a local handoff for planning and
+launch-command preparation; the PI launches separately. Production remains unchanged.
+
+2026-12-08 - User/PI: regularization diagnostic on ser0 (`run_regul_ser0.py`, new driver; old drivers
+unchanged). Lambda grid 1 (control, archived Upsilon, no search), 0.1, 0.3, 3, 10. Libraries selected by
+the joint ring-only penalty, P - P_min <= 5. Coverage and inventory details are in the private
+`results/doc/LOCAL_RUN_CONTEXT_20261223.md`. Excluded parents are listed in the manifest, nothing is deleted.
+Cut check in the pilot: if any model's gap to the lambda=1 compact
+best shrinks by more than 2.5 (D/2) at some lambda, widen the cut in a new run directory. Launch by the user.
+2026-12-08 - Regularization run as one chain (`launch_regul_ser0.sh --chain`): preflight, pilot, `--check-pilot`
+gate (all pilot pairs ok, cut check passed), then the full run; any failure stops the chain. A crossed
+lambda x velocity-error test is deferred: only if the measured-catalogue scan shows lambda moving the family
+contrasts by an amount comparable to the noise spread, on the family bests only. Launch by the user.
+
+2026-12-08 - Regularization control arithmetic fix: preserve the benchmark's native GH
+dtype when squaring/summing before adding the mass residual. Keep strict archival
+penalty, weight-digest and aggregate checks; compare JSON residual recomputation with
+the existing decomposition tolerance. New run directory after the driver hash change;
+do not rewrite the failed run's manifest. No real fits started during the repair.
+
+2026-12-08 - User: the ser0 (16.4') diagnostics are complete; delete the ser0 ring-only parent libraries to
+continue with R_e = 20.1', keeping a reference set (benchmark controls, family bests + cut edge,
+regularization bests, velocity-error winners). Delete only the approved inventory via the local
+`results/logs/prune_ser0_parents.py` (inventory with SHA-256 checked against the history, `--apply` with an
+explicit file count, refuses on any change or a running Fornax job). Ring deltas, histories, results, the
+mockcal/apscan ser0 libraries and all ser1 libraries stay. Deletion is run by the user.
+
+2026-12-08 - User: next session develops the ser1 (R_e = 20.1') counterpart of the regularization
+diagnostic with per-aperture signed residuals and several lambda per loaded library; handoff
+`results/doc/HANDOFF_ser1_regularization_residuals_20261208.md`. Open for the PI there: selection (all 766
+recommended), lambda grid, family labels by source (not Q), number of model-parallel workers. Launch by the user.
+
+2026-12-08 - PI settled the ser1 scan scope: all parents, extended lambda grid
+(control 1 plus 0.03, 0.1, 0.3, 3, 10, 30), source-based families including bridge
+in intermediate and separate fixed-Q slices. Use paired stellar catalogues at every
+lambda. First test inclinations at the best archived halo: distinguish frozen
+edge-on response, reprojected edge-on trajectories, and inclination-specific
+dynamics; compare frozen vs rebuilt sky apertures. Persist new libraries as
+trajectories only in this point experiment. Review its results before deciding on
+inclinations for the scan; the scan neither integrates nor writes orbit libraries.
+Catalogue counts and 6 vs 8 fit workers are planning/benchmark choices, not PI
+decisions. No calculations authorized by this handoff.
+
+2026-12-08 - Point-fan implementation: validate a two-resolution subset against native
+Targets at edge-on and the lowest requested inclination before building full trajectories.
+Reuse pilot trajectory chunks; keep direct comparison matrices only in memory. Alias
+fixed/rebuilt apertures only after independently checking sky grids, polygons, signed
+images and membership at each angle. The private launcher has no scan stage. Numerical
+budgets and sampling defaults are documented in `results/doc/COMMAND_ser1_pointfan.md`;
+they are implementation choices to validate, not scientific bounds or PI fit results.
+
+2026-12-08 - User requested reusable process parallelism for projections and fits.
+Keep the native integrations sequential by angle. Distribute orbit blocks and
+independent fits, not terms within a solve; share matrices in RAM without adding
+an on-disk matrix library. The local launcher uses up to eight pinned workers;
+one and six are supported for serial checks and throughput/memory comparisons.
+Do not loosen the archive or projection gates. No full-run speedup is assumed.
+
+2026-12-08 - For the requested single-orbit native-replay test, record the
+phase points consumed by the target and the accepted step durations, not
+regular trajectory output. Derive the symmetry rotation with the original
+AGAMA implementation from the unconverted point bits. Isolate capture/replay
+in a private binding build; neither a full native-stream library nor a change
+to the point-fan gate is implied.
+
+2026-12-08 - PI requested a separate native matrix-only point experiment:
+one common-dynamics multi-angle pass and independent dynamics per inclination,
+including a separately integrated edge-on control. Preserve the fitted aperture
+decomposition per case; do not start a broader search or resume the failed
+uniform-trajectory path. Preparation is not authorization to launch.
+
+2026-12-08 (Q43) - PI confirmed permanent deletion of only the listed pilot
+trajectory blocks. Checksums verified before removal; the native test trace
+and its original identity block were verified unchanged afterwards. The exact
+list is retained in `results/doc/plans/matrixfan_ser1_cleanup_candidates.sha256`.
+
+2026-12-08 - PI requested preparing the full four-competitor native inclination
+comparison, without a wall-clock cutoff. Reuse the compact C reference and each
+competitor's edge-on joint matrices; integrate only the other requested angles.
+Command preparation is not a request to start the calculation.
+
+2026-12-09 - PI requested a paired inclination check of the best local halo:
+reuse its off-edge fit, keep all five halo coordinates fixed and refit Upsilon
+and orbit weights on the independent edge-on library. Prepare the command only.
+
+2026-12-09 - PI requested a command for the full off-edge fan of the local
+winner on its existing native matrix. Reuse the measured fit, use the same
+paired catalogues as the reference fan, and do not start the run in preparation.
+
+2026-12-09 - PI requested the measured edge-on tail and a small first group
+of full fans including the new local winner. Prepare this stage only; preserve
+its individual fits for the later group scan.
+
+2026-12-10 - PI requested preparing the remaining edge-on low-penalty fans.
+Exclude the verified completed fans, use the same velocity catalogues and
+regularizations, and leave the scientific launch to the PI.
+
+2026-12-14 - Prepare only the local ser1 mass/J index and pilot. Keep the
+verified input snapshot separate from the manually launched pilot. Test
+the exact observer cone against independent quadrature; legacy sampling
+is a diagnostic, not an acceptance reference. No production or weighting change.
+
+2026-12-14 - After pilot verification, keep the signed pilot code and
+snapshot intact. Use a separate local C90 launcher with independent mass
+and J gates, reusing the checked controls and integrating all cones together.
+
+2026-12-14 - For the remaining inclinations use a separate local stage
+after C90 verification. Pair by exact halo parameters and catalogue, not
+folder names; tabulate orientation and Upsilon contributions separately.
+
+2026-12-14 - PI requested mass/J commands for the archived 16.4 arcmin
+photometry as a sensitivity check only. Keep ser0 separate; compare joint
+edge-on fits at identical halo parameters, velocity catalogue and lambda.
+Retain every parent even when two parents share one numerical density base.
+
+2026-12-16 - PI requested a launch command for a ser1 parametric-bootstrap
+pilot. Use the intrinsic aperture LOSVD and one error draw per star, refit
+Upsilon and orbit weights on existing C90 matrices. This tests combined
+velocity sampling and measurement noise, not measurement noise alone.
+Separate local protocol: `results/doc/COMMAND_ser1_paramboot.md`.
+
+2026-12-16 - PI requested residual diagnostics and planning the GH covariance
+bootstrap. Omit terms from the saved scores only, not from the fits. Keep
+within-aperture resampling separate from perturbing measured velocities;
+do not add the covariances or change production scoring. Local protocol:
+`results/doc/COMMAND_ser1_ghcov.md`.
+
+2026-12-16 - PI requested A8 diagnostics and a time-estimated partial
+covariance refit plan without a runtime cap. Separate local measured-data
+protocol `results/doc/COMMAND_ser1_covfit.md`: use the stellar bootstrap
+blocks in the harness linear GH convention, retain photometry when omitting
+A8 kinematics. No production metric or catalogue changes.
+
+2026-12-18 - PI requested preparation of the stage-6a regularization command,
+not its launch. Reuse the verified stage-5 artificial catalogues and lambda=1
+fits exactly; scan only the orbit-weight penalty at lambda 0.03, 0.1, 0.3,
+3, 10 and 30 with free Upsilon. The first grid is a documented 23-halo
+stress test enriched in stage-5 lambda=1 winners, not an independent sample;
+fixed-J recalibration is deferred until the lambda response is known.
+Local protocol: `results/doc/COMMAND_ser1_stage6a.md`.
+
+2026-12-19 - PI requested preparation, not launch, of the regularization
+extension. Stage 6b uses the same mocks and grid, adds lambda 100, 300
+and 1000 in a separate directory and compares predictions against lambda
+30 on matched complete training cases. No production setting selected.
+Local protocol: `results/doc/COMMAND_ser1_stage6b.md`.
+
+2026-12-19 - PI requested the command for the measured-data comparison,
+not launch or a new mock series. Stage 6c keeps the full stage-4 C90
+geometry grid and covariance including A8, reuses nominal fits, and
+refits weights and Upsilon at lambda 30, 100 and 300. This is a sensitivity
+check, not a change to production. `results/doc/COMMAND_ser1_stage6c.md`.
+
+2026-12-20 - PI requested preparation, not launch, of stage 6d. Omit A7
+and A8 kinematics separately and jointly at lambda 100, retaining all
+photometric constraints. Reuse the measured stage-6c full solution for
+each geometry. Compare refits with rescoring and report omitted predictions
+separately from selection. `results/doc/COMMAND_ser1_stage6d.md`.
+
+2026-12-20 - PI requested the stage-6e command, not launch. Diagnose
+individual stars, groups and pre-folding quadrants on the fixed geometry.
+Compare the observed kinematic pattern with fixed and scanned aperture
+pairs in archived mocks, not a new dynamical fit or a significance test.
+Local protocol: `results/doc/COMMAND_ser1_stage6e.md`.
+
+2026-12-20 - PI requested the stage-6f command, not launch. Keep the
+stage-6e aperture criteria and sample fresh streams from the archived
+stage-5 intrinsic LOSVDs. Stronger-regularization fits lack stored
+intrinsic profiles, so do not approximate them or refit in this step.
+See `results/doc/COMMAND_ser1_stage6f.md`.
+
+2026-12-20 - PI requested the stage-6g command, not launch. Recover the
+stronger-regularization generators at their measured Upsilon and require
+the original weight digests before sampling. Pair by generator and draw
+with stage 6f using common random numbers. `results/doc/COMMAND_ser1_stage6g.md`.
+
+2026-12-20 - PI requested preparation only for stage 6h. Compare the saved
+paired catalogues with measured stars using membership-weighted velocity
+moments, quantiles and empirical CDFs. Keep the archived GH diagnostics
+as controls; each description uses its own observed thresholds. See
+`results/doc/COMMAND_ser1_stage6h.md`.
+
+2026-12-20 - PI requested the stage-6i command, not launch. Compare
+hard and projected aperture weights separately from velocity errors
+and GH truncation. Retain signed spatial contributions for moments;
+quantiles with positive-only contributions are a sensitivity check,
+not the exact projection. See `results/doc/COMMAND_ser1_stage6i.md`.
+
+2026-12-21 - PI requested the command for new-grid halo recovery, not launch.
+Stage 6m design: reserve fresh Q strata outside the prior mock grid and
+generate new velocities. Exclude generating geometries from the main
+competition. Compare balanced and shifted family counts, truth inclusion,
+and held-out predictions on matched catalogues. Same measured stars and
+library archive, not external data. See `results/doc/COMMAND_ser1_stage6m.md`.
+
+2026-12-21 - PI requested a command, not a launch, for recovery without
+preselection on measured Fornax kinematics. Stage 6o design proposal:
+cross flattening and inner slope with a prescribed circular speed, make
+photometry-only generators, reserve distinct trial shapes and separate
+orbit seeds, compare with a fixed profile. Retain the survey footprint,
+errors and membership. Pilot before full run. `results/doc/COMMAND_ser1_stage6o.md`.
+
+2026-12-21 | Off-edge covariance comparison (PI request, plan only) |
+Use the sealed native matrices and inclination-specific density targets.
+Match to the existing edge-on fits by exact halo coordinates, never by
+nearest neighbour; keep unmatched fits separate. `results/doc/COMMAND_ser1_covfit_incl.md`.
+
+2026-12-21 | Reciprocal inclination check (command requested, no run) |
+Build only the missing native counterpart of each strong-regularization
+winner. Reuse the measured fits at the selection angles and retain the
+same signed contrast at both strengths. `results/doc/COMMAND_ser1_covpair.md`.
+
+2026-12-22 | Stage 6p (command requested, plan only) |
+Reuse the controlled archive's blind ranking and separate own controls.
+Evaluate static profiles and new cone integrals, stratify signed J errors
+by true shape, slope and velocity scale. `results/doc/COMMAND_ser1_stage6p.md`.
+
+2026-12-22 | Stage 6p short analysis |
+Share the cone quadrature only for identical halo shapes, scale by the
+squared density normalization and verify against direct integration.
+Publish the verified tables and text before optional plotting. Preserve
+the original blind selection and separate truth controls.
+
+2026-12-22 | Stage 6r-a/b preparation |
+Replay measured LOS weights at each archived normalization before sampling
+any trajectories. Keep signed sky phases separate from folded LOS controls.
+No PM fit, changes to the weights, or full orbit-library rebuild in this pilot.
+`results/doc/COMMAND_ser1_stage6r.md`.
+
+2026-12-22 | Stage 6r projected profiles and maps |
+Use common photometric annuli and fixed angular smoothing widths for
+model-only contrasts. Rotate each sample to the local sky basis before
+pooling moments. Keep this separate from the observed-star estimator.
+
+2026-12-22 | Stage 6r conditional PM comparison |
+Use the same positions, per-star error tensors and fitted mean-field basis
+for simulated and observed PM catalogues. Profile the mean independently
+of fixed LOS weights. Check absolute component dispersions as well as
+pairwise scores, and distinguish noise calibration from matched-noise power.
+
+2026-12-22 | Stage 6r PM calibration sensitivity |
+Separate the free intrinsic dispersion fit from calibration conditional on
+each LOS model. Replay matched noise draws for common and axis-dependent
+stress tests. Treat shared sky-cell offsets as sensitivity scenarios only.
+
+2026-12-22 | Stage 6r PM orientation |
+Calibrate native component errors before transport. Allow a free intrinsic
+velocity ellipse, distinguish its orientation from the spatial sectors,
+and share nuisance parameters across equal-information annuli. Check
+spatial resampling and omissions before interpreting radial variation.
+
+2026-12-22 | Q44, Stage 6s | PI requested the full command without a
+separate pilot, not its execution. Use the proposed fixed stellar GH
+covariance for the original matched velocity perturbations. Project the
+union of the measured selections at both regularization strengths, not
+the perturbed weights. Keep Gaia external and measured controls mandatory.
+Local protocol: `results/doc/COMMAND_ser1_stage6s.md`.
+
+2026-12-23 | Stage 6s step 2 | PI: record measured replay mismatches,
+retain actual solutions and continue for batch review. Numerical limits
+classify differences only. Archive integrity, fixed inputs and validity
+of each solution remain mandatory. No restart requested in this step.

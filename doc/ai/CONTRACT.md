@@ -51,7 +51,7 @@ keep them in sync):
 | `Q` (`axRZ`) | 0.05 – 2.5 | fixed to 1 in `--Q1` mode |
 | `gh` (`gammah`) | 0.0 – 1.6 | negative values are not admissible |
 | `rh` (`rhalo`) | 0.5 – 30.0 kpc | widened 2026-09 from 3.5 to 7, 2026-10-06 to 30 (Q28, DECISIONS) |
-| `rho0` | 10 – 120 | widened 2026-09 from 34; **experimental harness only: 3 – 120** (2026-11-27, Q41; production unchanged) |
+| `rho0` | 10 – 120 | widened 2026-09 from 34; **experimental harness only: 1 – 120** (3 since 2026-11-27, Q41; 1 since 2026-11-29; production unchanged) |
 | `Upsilon` | 0.1 – 1.6 | |
 
 ## J-factor

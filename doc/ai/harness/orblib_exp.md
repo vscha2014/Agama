@@ -1019,10 +1019,26 @@ Upsilon within 1e-12 (the run value comes from the history row) and `ic_identica
 library of R, otherwise status `control_failed` and exit 1. `--summarize-seeds REPORT…` (standard
 library) merges scans (restarts) into `report_icnoise.{json,txt}` in `--state-dir`: penalty/Upsilon
 n, mean, std, SEM, median, q16/q84, min/max over the seeds other than the control, the control's z,
-the paired compact − nearsph difference over common seeds (and its correlation); a repeated
+the paired difference of every two points over common seeds (compact − nearsph under its historical
+key; otherwise the alphabetically later minus the earlier name, key `<A>_minus_<B>` with `minuend`,
+`subtrahend`, `fraction_gt_zero`; plus its correlation and the control difference); a repeated
 (point, seed) counts once (`duplicates`), with other values it is an error; `completeness` lists
 missing and failed runs. Without `--ic-seeds` the driver is unchanged. Local launcher:
 `results/logs/icnoise/launch_icnoise_A25q_T200.sh` (`SEEDS`, `GROUP` for restarts, `DRY_RUN=1`).
+
+Points from local searches (`--points-localpca NAME=STATE_DIR:ID`, repeatable, DECISIONS 2026-11-28):
+instead of `--points-report`/`--control-report`/`--explicit-alpha`, the point is record ID of a
+`run_local_pca.py` `search_state.json` with its own (free) alpha; needs `--ic-seeds`, `--velocity-errors`,
+exactly one variant and one intTime. Read-only checks before any import (dry run included): state incl,
+potential `l24`, subsample seed, intTime, velocity-error mode and harness options (`--save-orblib`
+ignored, Target gamma `zero` = `--data-sym` default) equal to the run's; one recorded
+exp_id/GEOM_HASH/evaluation context; the record `ok` with parameters, IC seed (in `--ic-seeds`, the same
+for all points), penalty, Upsilon and an existing saved library. After the harness import the module's
+`EXP_ID`, `GEOM_HASH`, `EVALUATION_CONTEXT` must equal the state's (else `ConfigError` before the first
+evaluation). The record is also the control: at its IC seed penalty exact, Upsilon within 1e-12, ICs
+identical to its library, otherwise `control_failed`, exit 1. Local launcher (R_e 20.1′, compact and
+intermediate minima): `results/logs/icnoise/launch_icnoise_re201_A25q_T200.sh` (`DRY_RUN=1`; every
+run starts with seed 42; `RESUME=1 GROUP=…` skips seeds complete for all points, refuses other points).
 
 - `--data-sym legacy` (default) is the old path, bit-identical (checked against the pre-change
   harness for gh_id 0 and 3: GH values/errors, GEOM_HASH, evaluation context, history id, key):
@@ -1162,11 +1178,250 @@ states resume): `--data-sym/--model-sym/--target-gamma/--n-apertures/--rings/--r
 - Local launcher (fornax-dwarf, private): `results/logs/localsearch/launch_localsearch_compact_A25q_T200.sh`
   (tmux; `DRY_RUN=1`, `RESUME=1 S=<stamp>`; graceful stop via `<orblib-dir>/.storage/STOP`).
 
+## 3r. Stepped outer aperture (`run_stepped26_benchmark.py`, local diagnostic)
+
+The private launcher `results/logs/launch_stepped26_benchmark.sh --dry-run` checks the
+source report, archive headers, real catalogue membership and observed GH constraints,
+without solving, calling `agama.orbit` or creating a run directory. Without the flag it
+runs two fixed points sequentially in an 8-CPU, 16-GiB scope. This is **not** `--r-max none`:
+the original inner quantiles, polygons and spatial grid are frozen. Aperture 26 follows
+the actual outer polygon edges and radial steps in the quadrant, mirrored with `bi`
+velocity signs, on its own enclosing spatial grid. Each new star is assigned once.
+Only the terminal aperture's observed GH row, errors and velocity-error mixture change
+in the inner dataset. Its original intrinsic orbit matrix is still valid.
+
+Both historical fits must replay before predicting the ring with frozen weights and
+Upsilon. The subsequent joint fit uses **one** kinematic dataset (all aperture masses
+and GH constraints, one shared weight vector). The two paths are (A) read the parent
+and integrate for the new ring only, and (B) regenerate identical ICs and integrate
+density, old apertures and ring in one call. A/B order is reversed at the second point.
+The driver rejects mismatched orbit rows, matrices, frozen predictions or joint scores.
+`artifacts/comparison.json` reports `orbit_s` and `same_result_wall_s` per point, seconds
+saved (`B-A`) and speedup (`B/A`). Control and validation, fit stages and delta I/O are
+identified separately. Old-fit replay warms the OS cache; no forced cache flush.
+`process_peak_rss_kib` is the process lifetime high-water mark, not per-target memory.
+
+Only a verified `ringdelta_*.npz` is published for each model in the new private directory:
+intrinsic folded coefficients per orbit and a binding to the parent file SHA-256, IC row
+order/times and target geometry. It is **not** a standalone library or storage-queue file.
+Without the parent it cannot recreate the joint solve. A future standalone library would
+require a new key and two-grid metadata; no replacement, migration or upload is done here.
+
+### Local ring-only batch (path A)
+
+`run_ringonly_local.py` and the private `results/logs/launch_ringonly_local.sh` apply
+this scheme to the pinned local parent inventory. `--dry-run` verifies headers, duplicate
+keys, benchmark geometry, GH rows, control deltas and space, but does not solve,
+integrate or create the store. `--apply --limit 1` starts a fresh store, replays the
+two joint benchmark controls using their existing deltas, then processes one new
+parent. `--apply --resume` continues sequentially (also after a failed pilot).
+Each new projection uses only the ring target, the parent's IC rows and times.
+The inner matrices are decompressed only for the joint Upsilon search/full solve.
+
+The tagged SQLite history has a `fits` view with numerical columns and `history`
+records with input paths, checksums, timings and contributions. A successful
+joint row is committed once, separately from atomic delta publication. Failed fits
+leave no history row; a previously published, validated delta avoids reintegration.
+The two control deltas stay in the benchmark directory. Retain it and the original
+parents. The launcher does not upload, replace parents, feed other search histories
+or start a halo optimization. An inventory/scheme change, corrupt delta, different
+control result, concurrent writer or insufficient disk reserve stops processing.
+
+### Superseded Sersic 16.4′ libraries (`--scheme ser0`, DECISIONS 2026-12-04)
+
+The current harness refuses `--ser-id 0`, so `run_stepped26_ser0.py` extracts the harness
+that built these libraries (`git show 10d0c4f:…orblib_exp.py`, SHA-256 pinned) into a
+private temporary file and imports it with `--ser-id 0` and `AGAMA_TABLE3=py/table3.dat`.
+Everything else is `run_stepped26_benchmark.py`, unedited (its SHA is pinned in the ser1
+artifacts). Benchmark points: `compact`/`nearsph` of the seed-42 ser0 IC-noise report; its
+libraries are replaced by SHA-identical copies under `--parents`. A library without
+`alpha.npy` keeps its alpha-free key; the potential uses the harness `alphah = 2`
+(`alpha_implicit` in the history). Any `sersic_re_arcmin` member is refused.
+`run_ringonly_local.py --scheme ser0` (default `ser1`, unchanged) uses its own tag,
+glob and store. In both schemes each parent without a joint row passes an IC gate
+first (also in `--dry-run`): seed 42, rebuilt potential, resampled ICs and `Tcirc·200`
+must be bitwise equal to the stored ones (≈0.4 s; a 20.1′ potential fails it).
+`--old-control FILE:ID` (dry-run) replays an old 25-aperture fit exactly from a
+`search_state.json` record or a `report_dscmp.json` control point.
+
+### Velocity-error pilot on fixed ser0 models (`run_velnoise_ser0.py`, DECISIONS 2026-12-06)
+
+Reuses the ser0 ring scheme (`run_ringonly_local.prepare`, archived harness) and, per model
+of `--models ROLE=key10,...`, the parent's density/inner matrices plus its ring delta, checked
+against the ring-only history row (scheme, geometry, parent/delta SHA, IC/time digest). Catalogue
+`r=0` = measured velocities: its 26-aperture GH must equal the history scheme exactly and every
+fit must reproduce the history penalty (1e-8) and Upsilon (1e-10), otherwise stop. Catalogue
+`r>=1`: one deviate per source star, `vl + err_v*z[src]`, `z` from
+`PCG64(SeedSequence([seed, r]))` in P21 row order, shared by all models; GH are rebuilt in the
+historical order (25 cut-sample apertures, then terminal + ring) with the standard bootstrap
+errors; Upsilon and weights are refitted (`checked_fit`). Catalogue-major, append-only
+`fits.jsonl` with `manifest.json`; an existing `--output` resumes only with an equal manifest.
+`summary.{json,txt}`: paired contrasts vs the first compact role, sign changes, leaders,
+Upsilon shifts. `--dry-run` builds all catalogues without fits. No `agama.orbit`, no writes to
+any history.
+`run_velnoise_ser0_all.py` applies the same catalogues (same seed, `r=0..20`) to every row of
+the ser0 ring-only history (`--expected-models 331`), model-major in order of the historical
+joint penalty: each parent + ring delta is verified and read once, then fitted on all catalogues.
+Every model's `r=0` fit must reproduce its history row (else stop); a failed perturbed fit is
+recorded as `status: failed` (the model is then excluded from the summary) and the run goes on.
+`summary.{json,txt}` (every `--summary-every` models and at the end; `--summarize DIR` any time):
+best model per catalogue with its parameters and origin, best-model and best-origin counts,
+best non-compact (Q >= 0.375) and best per origin minus best compact, rank of the `r=0` best,
+Spearman correlation of the penalties with `r=0`.
+
+### Regularization strength on fixed ser0 models (`run_regul_ser0.py`, DECISIONS 2026-12-08)
+
+Measured catalogue only, same ser0 ring scheme and per-model verification as
+`run_velnoise_ser0_all.py` (`all_rows`, `verify`). Selection on the joint history penalty:
+`--max-delta-p D` keeps `P - P_min <= D` (`--expected-selected` must match; excluded keys and
+their `delta_p` go to the manifest; nothing is deleted). `--lambdas` starts with the control 1.
+lambda = 1: one full `solve_orbit_library` at the archived Upsilon (no search) with the inputs of
+`mc.fit`; penalty within 1e-8, identical weights digest and 24/25th/ring aggregates, else stop.
+Other lambda: `checked_fit` on a proxy whose solver multiplies every `pen_reg` by lambda, so the
+25% Brent probes and the final full solve both get `xpenq = 2*lambda*N` (N of that solve; checked
+per fit and recorded). The penalty never contains the regularizer. Per pair: Upsilon (+ bound flag
+within xatol), penalty, `N_eff = 1/sum(w^2)`, weights digest, probes, times and signed residuals
+`(model - target)` of 26 apertures x `(V, sigma, h3, h4, h5, h6, mass)`: GH from `getGHMoments`
+(broadened total profile, own basis) / `ghm_err`, mass from the unbroadened LOSVD integral /
+`aperture_mass_err`; the per-component sums must equal `getPenalty` (rtol 2e-6, atol 1e-8).
+Per-aperture sums square and sum GH residuals in their native dtype before adding
+the mass term, exactly as the archived benchmark does. Stacking float32 GH with
+float64 mass first changes rounding. JSON residuals are float64 on reload, so their
+recomputed sums use the decomposition tolerance; the archival control remains strict.
+Apertures 1-24 unchanged, 25 terminal (+1 boundary star), 26 ring. Each pair is a separate
+`pairs/<key>_lambda<l>.json`, published atomically (`os.link`, never replaced); a failed refit is
+recorded with its error and not retried; resume needs an equal manifest and re-verifies every pair.
+`--pilot`: best of every origin plus the selected model of largest `delta_p`, same manifest.
+`--check-pilot` exits non-zero unless every pilot pair is present and ok and the cut check passes
+(the private launcher's `--chain` runs preflight, pilot, this gate and the full run in sequence).
+`summary.{json,txt}` + `residuals.npz`: best per lambda, rank changes, Spearman, Upsilon/N_eff
+shifts, family contrasts, fixed-pair (lambda=1 bests) decomposition of the change by component,
+aperture group and top cells, cut check (largest gap reduction vs D/2). No orbit integration.
+
+### Ser1 point inclination fan
+
+The separate local ser1 point-fan driver (`run_ser1_point_fan.py`) uses the archived
+edge-on response, reprojected edge-on trajectories, and inclination-specific dynamics
+on the same paired catalogues. Only the exact archive replay uses fixed Upsilon.
+It validates a small native-target pilot before the full fan, stores trajectories
+but no new contribution matrices, and has no scan mode. Launch, numerical gates,
+resume and reporting: `results/doc/COMMAND_ser1_pointfan.md`.
+
+`orbit_process_pool.py` provides a bounded unordered process map (`workers`) and
+temporary shared NumPy buffers (`shared_matrices`). The fan keeps one spawn pool
+across stages, pinned to the launcher's CPU set with BLAS/OpenMP=1 per worker.
+One block owns one output row range; pilot subset rows retain archived order.
+For fits, the same buffer is mapped read-only and small constraints come from
+the coordinator (not rebuilt at a different affinity). Only the coordinator
+publishes fits or advances a gate. Worker count is a runtime setting, not part
+of the scientific key; the code digest still binds resumes.
+
+A separate one-orbit diagnostic can tap the internal quadrature before unit
+conversion, keeping ordered midpoint coordinates and native step durations.
+Replay uses the same target classes and final normalization and checks archived
+coefficients bit for bit, in a fresh process with integration disabled. The
+private binding is built separately; this is not a fan mode or a change to AGAMA.
+Reproduction and storage format: `results/logs/native13469_b90/NOTES.md`.
+
+`run_ser1_matrixfan.py` is a separate single-parent native-only plan. It can
+accumulate several viewing geometries during one edge-on integration and/or
+integrate each geometry independently. It checkpoints folded matrix blocks,
+not trajectories. Fits share sealed files via read-only mmap and publish signed
+aperture residuals, squared components and aperture totals immediately. See
+`results/doc/COMMAND_ser1_matrixfan.md` for commands and restart semantics.
+
+The separate local inclination comparison driver reuses the completed compact
+C records and the competitors' edge-on archives. Only other inclinations use
+`matrix_group` with one native projection and dynamics built at that inclination.
+Scientific and archive-control fits follow `score` unchanged. Preflight, restart
+and the paired fixed-parent comparison: `results/doc/COMMAND_ser1_inclination5.md`.
+
+For a local-search winner without an edge-on archive, the separate paired-check
+command reads the sealed off-edge fit and builds only the missing native
+edge-on library, without changing the fixed-parent archive gates. See
+`results/doc/COMMAND_ser1_pair90.md` for preflight, signed contrast and resume.
+
+The fit-only off-edge follow-up maps the local winner's sealed matrix in place
+and reuses the measured fit. Reference fan observations identify the common
+velocity perturbations. Command: `results/doc/COMMAND_compact10_c85_fan.md`.
+
+For the scoped edge-on scan, the tail uses measured data only. The pilot
+keeps each matrix for its complete catalogue/regularization grid and validates
+the archival baseline before refitting. See `results/doc/COMMAND_ser1_c90_tail_pilot.md`.
+
+The remaining edge-on group scan uses the same solver and catalogue IDs;
+verified full fans enter the final ranking by reference. Resume validates the
+published fits without retaining their residual arrays in memory. Command:
+`results/doc/COMMAND_ser1_c90_group1.md`.
+
+The separate local parametric-bootstrap pilot samples the intrinsic stepped
+LOSVD of each generating fit and adds one measurement error per star. Unlike
+the velocity-perturbation fan, it resamples the latent velocities, not the
+measured ones. It replays measured controls and refits shared mock catalogues
+on fixed native matrices. See `results/doc/COMMAND_ser1_paramboot.md`.
+
+The local C90 regularization extension verifies the sealed stage-6a scan
+and reuses its fit worker without editing the hashed driver. Only new
+strengths are written to the stage-6b directory. Predictive comparisons
+use the same complete training cases across strengths and exclude the
+training draw from scoring. See `results/doc/COMMAND_ser1_stage6b.md`.
+
+Stage 6c applies the full-covariance fit worker to the measured C90
+constraints, not mock draws. It verifies the earlier full fits and archive
+controls, then shares a batch of fixed libraries across the additional
+strengths. See `results/doc/COMMAND_ser1_stage6c.md`.
+
+The local Stage 6s launcher replays the measured controls on each native
+matrix and retains final weights for paired velocity perturbations under
+the same fixed GH blocks. The subsequent PM projections use measured
+solutions only. The v2 driver records archive differences in the measured
+checkpoint and log, then collects them in `control_mismatches.tsv` after
+LOS. Differences do not interrupt valid solves. `REVIEW` flags numerical
+outliers or changes to the measured ranking checks. PM always binds to
+the saved replay weights. No separate pilot. See `results/doc/COMMAND_ser1_stage6s.md`.
+
+The fit-only inclination extension reuses the same covariance transform
+but selects the native worker view and aperture targets for each angle.
+It checks the sealed C matrices and compares only exact-coordinate matches
+to the archived C90 summary. See `results/doc/COMMAND_ser1_covfit_incl.md`.
+
+The separate reciprocal check builds missing counterparts with `matrix90`
+for a new edge-on halo and `matrix_group` for a new off-edge halo. It reuses
+the inclination-specific covariance worker and checks archived fits before
+any orbit integration. See `results/doc/COMMAND_ser1_covpair.md`.
+
+Stage 6d masks the requested GH blocks in both the linear constraints and
+the outer Upsilon score, retaining all aperture masses. The omitted GH
+predictions are scored after fitting and never select the winning halo.
+See `results/doc/COMMAND_ser1_stage6d.md`.
+
+Stage 6f draws fresh velocities from stored stage-5 profiles. Only the
+observational stepped-26 projector is needed at run time. It replays
+measured and archived GH controls before projecting fresh catalogues.
+No orbit libraries or dynamical solves. See `results/doc/COMMAND_ser1_stage6f.md`.
+
+Stage 6g replays the final full solve at the stored stage-6c Upsilon and
+checks weights and residuals before saving intrinsic profiles. It then
+reuses stage-6f sampling and projection with identical random streams and
+reports paired transitions. See `results/doc/COMMAND_ser1_stage6g.md`.
+
+Stage 6m reuses the archived C90 full fits for new generators and the
+stage-6a fit worker on fresh catalogues. It fixes the Q strata before
+sampling, separates generators from the main comparison grid, and
+rescores alternative grids without refitting. Recovery and held-out
+comparisons are paired. See `results/doc/COMMAND_ser1_stage6m.md`.
+
+Stage 6o is a separate local driver: new native C90 matrices, no measured
+halo selection, synthetic velocity template and photometry-only generator
+weights. `plan` is read-only; `pilot` and `run` integrate orbits. The pilot
+is a required subset of the full design. See `results/doc/COMMAND_ser1_stage6o.md`.
+
 ## 4. Editing rules
 
-- `bounds_original` is defined **twice** in the script — change both or neither. Since 2026-11-27
-  the experimental rho0 floor is 3 (production 10; Q41); states made with the floor 10 cannot be
-  resumed (stored `bounds` differ), only imported as free-alpha priors.
+- `bounds_original` is defined **twice** in the script — change both or neither. Experimental rho0
+  floor: 3 since 2026-11-27 (Q41), 1 since 2026-11-29 (production 10); states made with an older floor
+  cannot be resumed (stored `bounds` differ), only imported as free-alpha priors (with `--prior-control`,
+  the harness sha changed).
 - Keep diffs surgical; no refactoring of neighbouring code.
 - Document new behaviour **here**, not in `AGENTS.md`.
 
